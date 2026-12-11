@@ -61,7 +61,7 @@ exe @piAuthCheck(provider) = cmd { pi auth check --provider "$provider" --json }
 >> A check runs the tool itself, which may write its own state (pi locks its
 >> auth file), so it gets the same fence profile as that tool's harness; only
 >> `llm` definitions can declare one.
-llm @claudeStatus(bin) using { harness: { write: [".", "~/.claude", "~/.claude.json"], net: "open" } } = [
+llm @claudeStatus(bin) using { harness: { fs: { write: [".", "~/.claude", "~/.claude.json"] }, net: "open" } } = [
   let @path = @checkPath(@bin, "claude")
   if @path == null [ => "not installed" ]
   let @out = match [
@@ -73,7 +73,7 @@ llm @claudeStatus(bin) using { harness: { write: [".", "~/.claude", "~/.claude.j
   => @status.ok && @status.value.loggedIn == true ? "ready" : "not signed in"
 ]
 
-llm @codexStatus(bin) using { harness: { write: [".", "~/.codex"], net: "open" } } = [
+llm @codexStatus(bin) using { harness: { fs: { write: [".", "~/.codex"] }, net: "open" } } = [
   let @path = @checkPath(@bin, "codex")
   if @path == null [ => "not installed" ]
   let @out = match [
@@ -91,7 +91,7 @@ exe @piDefaultProvider() = [
   => @settings.ok && @settings.value.defaultProvider.isString() ? @settings.value.defaultProvider : ""
 ]
 
-llm @piStatus(bin, provider) using { harness: { write: [".", "~/.pi/agent"], net: "open" } } = [
+llm @piStatus(bin, provider) using { harness: { fs: { write: [".", "~/.pi/agent"] }, net: "open" } } = [
   let @path = @checkPath(@bin, "pi")
   if @path == null [ => "not installed" ]
   let @p = @provider ? @provider : @piDefaultProvider()
