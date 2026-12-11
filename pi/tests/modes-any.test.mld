@@ -1,0 +1,29 @@
+>> @pi under `approve: "any"` and `sandbox: "off"` (the only mode pi can
+>> express: it runs every tool without asking and has no sandbox), which only a
+>> .priv.sss brought in with `import policy` may set (D327, D330). The policy
+>> also turns the brief on with extra text. The stub pi prints its arguments and
+>> its system prompt file. No model is called.
+>> pi cannot express `approve` "none" or "governor", or `sandbox: "on"`: those
+>> refuse before pi starts, which stops the whole run, so they are not rows here.
+>> Run: mlld test pi/tests/
+
+import policy @yolo from "./fixtures/modes/any.priv.sss"
+
+import { @pi } from "../index.mld"
+
+const @stub = `${@root}/pi/tests/fixtures/run/stub/pi`
+
+exe @args(out) = js {
+  return out.split("\n").filter((l) => l.startsWith("arg=")).map((l) => l.slice(4)).join("|");
+}
+
+>> No flag stands for the mode; in particular never pi's -a/--approve, which
+>> trusts project files.
+const @any = @pi("hi", { piBin: @stub, session: false })
+const @anyArgs = @args(@any)
+const @test_any_adds_no_mode_flag = @anyArgs.startsWith("-p|--no-session|--append-system-prompt|") && !@anyArgs.includes("|-a|") && !@anyArgs.includes("--approve")
+
+>> The brief reaches pi as its system prompt, after config.system.
+const @test_brief_in_system_prompt = @any.includes("system=mlld runs this session inside its sandbox.") && @any.includes("keep to src/")
+const @withOwn = @pi("hi", { piBin: @stub, session: false, system: "be plain" })
+const @test_brief_follows_own_system = @withOwn.includes("system=be plain")
