@@ -1,5 +1,7 @@
 needs { js: [], node: [] }
 
+import { @describe } from "@mlld/protect"
+
 >> ── Constants ──
 
 >> All Claude Code native tool names (from https://code.claude.com/docs/en/tools-reference)
@@ -179,12 +181,15 @@ exe @claudeResult(inputValue, resume) = match [
 >> `claude` is written literally because a policy refuses a command whose program
 >> comes from a variable; claudeBin reaches a stub through PATH instead.
 >> The prompt goes in on stdin.
-exe @claudeCmd(prompt, dir, model, bare, sessionId, outputFormat, nativeTools, resumeId, system, mcpConfig, allowed, disallowed, fork) = cmd:@dir {
-  env -u CLAUDECODE claude -p ${bare:+--bare} ${sessionId:+--session-id "$sessionId"} ${outputFormat:+--output-format "$outputFormat"} --model "$model" ${nativeTools:+--tools "$nativeTools"} ${resumeId:+--resume "$resumeId"} ${fork:+--fork-session} ${system:+--append-system-prompt "$system"} ${mcpConfig:+--mcp-config "$mcpConfig" --strict-mcp-config} ${allowed:+--allowedTools "$allowed"} ${disallowed:+--disallowedTools "$disallowed"}
+>> modeArgs is the harness mode's flags (@mx.llm.mode.args joined with spaces),
+>> left unquoted so each one is its own argument; they never hold a space.
+>> settings is the JSON for --settings.
+exe @claudeCmd(prompt, dir, model, bare, sessionId, outputFormat, nativeTools, resumeId, system, mcpConfig, allowed, disallowed, fork, modeArgs, settings) = cmd:@dir {
+  env -u CLAUDECODE claude -p ${bare:+--bare} ${sessionId:+--session-id "$sessionId"} ${outputFormat:+--output-format "$outputFormat"} --model "$model" ${nativeTools:+--tools "$nativeTools"} ${resumeId:+--resume "$resumeId"} ${fork:+--fork-session} ${system:+--append-system-prompt "$system"} ${mcpConfig:+--mcp-config "$mcpConfig" --strict-mcp-config} ${allowed:+--allowedTools "$allowed"} ${disallowed:+--disallowedTools "$disallowed"} ${modeArgs} ${settings:+--settings "$settings"}
 } with { stdin: @prompt }
 
-exe @claudeCmdNoTools(prompt, dir, model, bare, sessionId, outputFormat, resumeId, system, mcpConfig, allowed, disallowed, fork) = cmd:@dir {
-  env -u CLAUDECODE claude -p ${bare:+--bare} ${sessionId:+--session-id "$sessionId"} ${outputFormat:+--output-format "$outputFormat"} --model "$model" --tools "" ${resumeId:+--resume "$resumeId"} ${fork:+--fork-session} ${system:+--append-system-prompt "$system"} ${mcpConfig:+--mcp-config "$mcpConfig" --strict-mcp-config} ${allowed:+--allowedTools "$allowed"} ${disallowed:+--disallowedTools "$disallowed"}
+exe @claudeCmdNoTools(prompt, dir, model, bare, sessionId, outputFormat, resumeId, system, mcpConfig, allowed, disallowed, fork, modeArgs, settings) = cmd:@dir {
+  env -u CLAUDECODE claude -p ${bare:+--bare} ${sessionId:+--session-id "$sessionId"} ${outputFormat:+--output-format "$outputFormat"} --model "$model" --tools "" ${resumeId:+--resume "$resumeId"} ${fork:+--fork-session} ${system:+--append-system-prompt "$system"} ${mcpConfig:+--mcp-config "$mcpConfig" --strict-mcp-config} ${allowed:+--allowedTools "$allowed"} ${disallowed:+--disallowedTools "$disallowed"} ${modeArgs} ${settings:+--settings "$settings"}
 } with { stdin: @prompt }
 
 >> mlld reads only a few named environment variables, so the caller's PATH comes
@@ -216,18 +221,92 @@ exe @claudeBinDir(claudeBin) = [
 >> Parameters are positional; empty means "leave the flag off". emptyNativeTools
 >> passes `--tools ""` (no native tools) and is only set when nativeTools is empty.
 >> fork branches the resumed session (--fork-session) instead of appending to it.
+>> modeArgs and settings come from the harness mode (@claudeModeArgs,
+>> @claudeModeSettings); empty passes neither.
 >> claudeBin is last so tests can point it at a stub; empty runs `claude` from PATH.
-exe @runClaude(prompt, dir, model, bare, sessionId, outputFormat, nativeTools, emptyNativeTools, resumeId, system, mcpConfig, allowed, disallowed, fork, claudeBin) = [
+exe @runClaude(prompt, dir, model, bare, sessionId, outputFormat, nativeTools, emptyNativeTools, resumeId, system, mcpConfig, allowed, disallowed, fork, modeArgs, settings, claudeBin) = [
   let @binDir = @claudeBinDir(@claudeBin)
   let @path = match [
     @binDir => `${@binDir}:${@shellPath()}`
     * => ""
   ]
   => match [
-    @path && @emptyNativeTools => @claudeCmdNoTools(@prompt, @dir, @model, @bare, @sessionId, @outputFormat, @resumeId, @system, @mcpConfig, @allowed, @disallowed, @fork) using { env: { PATH: @path } }
-    @emptyNativeTools => @claudeCmdNoTools(@prompt, @dir, @model, @bare, @sessionId, @outputFormat, @resumeId, @system, @mcpConfig, @allowed, @disallowed, @fork)
-    @path => @claudeCmd(@prompt, @dir, @model, @bare, @sessionId, @outputFormat, @nativeTools, @resumeId, @system, @mcpConfig, @allowed, @disallowed, @fork) using { env: { PATH: @path } }
-    * => @claudeCmd(@prompt, @dir, @model, @bare, @sessionId, @outputFormat, @nativeTools, @resumeId, @system, @mcpConfig, @allowed, @disallowed, @fork)
+    @path && @emptyNativeTools => @claudeCmdNoTools(@prompt, @dir, @model, @bare, @sessionId, @outputFormat, @resumeId, @system, @mcpConfig, @allowed, @disallowed, @fork, @modeArgs, @settings) using { env: { PATH: @path } }
+    @emptyNativeTools => @claudeCmdNoTools(@prompt, @dir, @model, @bare, @sessionId, @outputFormat, @resumeId, @system, @mcpConfig, @allowed, @disallowed, @fork, @modeArgs, @settings)
+    @path => @claudeCmd(@prompt, @dir, @model, @bare, @sessionId, @outputFormat, @nativeTools, @resumeId, @system, @mcpConfig, @allowed, @disallowed, @fork, @modeArgs, @settings) using { env: { PATH: @path } }
+    * => @claudeCmd(@prompt, @dir, @model, @bare, @sessionId, @outputFormat, @nativeTools, @resumeId, @system, @mcpConfig, @allowed, @disallowed, @fork, @modeArgs, @settings)
+  ]
+]
+
+>> ── Harness mode (D330) ──
+>>
+>> mlld resolves the call's `approve`, `sandbox` and `brief` from config
+>> `llm.harness`, the definition's `using { harness }` and the policy's
+>> `* { harness }`, then calls `@harness.configure` with the plan before
+>> anything starts. A level `capabilities` does not list refuses the call.
+>> Measured flags (claude 2.1.345, `--help` only):
+>>   approve "none"     --permission-mode dontAsk (anything not pre-allowed is denied)
+>>   approve "governor" --permission-mode auto (claude's auto-mode classifier)
+>>   approve "any"      --dangerously-skip-permissions
+>>   approve "mlld"     not listed: it refuses until D317
+>>   sandbox "on"       --settings {"sandbox":{"enabled":true,"failIfUnavailable":true}}
+>>   sandbox "off"      --settings {"sandbox":{"enabled":false}}
+>>   brief              appended to the system prompt (--append-system-prompt)
+>> Unset passes no flag, and the user's claude settings decide.
+>> `fs.protect` and `fs.hide` are not passed to claude as deny rules yet, so
+>> they are reported as not honoured (mlld's box still enforces them).
+pure @configureHarness(plan) = [
+  let @approveArgs = match [
+    @plan.approve == "none" => (["--permission-mode", "dontAsk"])
+    @plan.approve == "governor" => (["--permission-mode", "auto"])
+    @plan.approve == "any" => (["--dangerously-skip-permissions"])
+    * => ([])
+  ]
+  let @sandbox = match [
+    @plan.sandbox == "on" => { enabled: true, failIfUnavailable: true }
+    @plan.sandbox == "off" => { enabled: false }
+    * => null
+  ]
+  let @fs = @plan.fs ? @plan.fs : {}
+  let @protects = @fs.protect ? @fs.protect.length() > 0 : false
+  let @hides = @fs.hide ? @fs.hide.length() > 0 : false
+  => {
+    args: @approveArgs,
+    settings: { sandbox: @sandbox, brief: @plan.brief ? @describe(@plan) : "" },
+    env: {},
+    honored: { approve: true, sandbox: true, brief: true, "fs.protect": !@protects, "fs.hide": !@hides }
+  }
+]
+
+const @harness = {
+  configure: @configureHarness,
+  capabilities: { approve: ["none", "governor", "any"], sandbox: ["on", "off"], brief: true }
+}
+
+>> The mode's flags as one space-separated string for @runClaude.
+exe @claudeModeArgs(mode) = [
+  let @args = @mode && @mode.args ? @mode.args : []
+  => @args.join(" ")
+]
+
+>> The mode's `--settings` JSON, or "" when the mode sets nothing claude reads
+>> there. The brief is not a claude setting: it goes to the system prompt.
+exe @claudeModeSettings(mode) = [
+  let @settings = @mode && @mode.settings ? @mode.settings : {}
+  => @settings.sandbox ? `{"sandbox":${@settings.sandbox}}` : ""
+]
+
+>> The system prompt: config.system, then the brief when the mode gives one.
+exe @claudeSystem(system, mode) = [
+  let @own = @system.isString() ? @system : ""
+  let @settings = @mode && @mode.settings ? @mode.settings : {}
+  let @brief = @settings.brief.isString() ? @settings.brief : ""
+  => match [
+    @own && @brief => `${@own}
+
+${@brief}`
+    @brief => @brief
+    * => @own
   ]
 ]
 
@@ -258,7 +337,7 @@ exe @runClaude(prompt, dir, model, bare, sessionId, outputFormat, nativeTools, e
 >>   Non-stream mode forwards `--session-id` only for explicit public ids and
 >>   otherwise lets Claude allocate one; stream mode mints one instead
 >>   (@claudeStreamSession) because its output carries no session_id to read back.
-llm @claude(prompt, config) using { harness: { write: [".", "~/.claude", "~/.claude.json"], net: "open" } } with { stream: @config.stream, stream_format: @claudeStreamFormat } = [
+llm @claude(prompt, config) using { harness: { fs: { write: [".", "~/.claude", "~/.claude.json"] }, net: "open" } } with { stream: @config.stream, stream_format: @claudeStreamFormat } = [
   let @cfg = @config ? @config : {}
   let @model = @cfg.model ? @cfg.model : "sonnet"
   let @dir = @cfg.dir ? @cfg.dir : @root
@@ -285,6 +364,8 @@ llm @claude(prompt, config) using { harness: { write: [".", "~/.claude", "~/.cla
   let @nativeArg = !@resuming && @toolContext && @llm.native ? @llm.native : ""
   let @emptyNativeArg = !@resuming && @llm.hasTools && !@llm.native ? "1" : ""
   let @dis = @llm.hasTools ? @computeDisallowed(@llm.native, @ccNativeTools) : ""
+  >> The harness mode mlld resolved for this call, passed on as flags.
+  let @mode = @llm.mode ?? {}
   let @raw = @runClaude(
     @prompt,
     @dir,
@@ -295,11 +376,13 @@ llm @claude(prompt, config) using { harness: { write: [".", "~/.claude", "~/.cla
     @nativeArg,
     @emptyNativeArg,
     @resuming ? @resume.sessionId : "",
-    @cfg.system ?? "",
+    @claudeSystem(@cfg.system, @mode),
     @llm.config ?? "",
     @llm.allowed ?? "",
     @dis,
     @forking ? "1" : "",
+    @claudeModeArgs(@mode),
+    @claudeModeSettings(@mode),
     @cfg.claudeBin ?? ""
   )
   let @parsed = match [
@@ -785,4 +868,4 @@ exe @conversationEmit(events, at) = node {
 
 const @conversation = { provider: "claude", locate: @conversationLocate, ingest: @conversationIngest, emit: @conversationEmit }
 
-export { @claude, @haiku, @sonnet, @opus, @claudeStreamFormat, @claudeStreamSession, @conversation, @runClaude }
+export { @claude, @haiku, @sonnet, @opus, @claudeStreamFormat, @claudeStreamSession, @conversation, @runClaude, @harness }

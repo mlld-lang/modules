@@ -1,0 +1,28 @@
+>> @claude under `approve: "any"` and `sandbox: "off"`, which only a .priv.sss
+>> brought in with `import policy` may set (D327, D330). The stub claude shows
+>> the flags. No model is called.
+>> Run: mlld test claude/tests/
+
+import policy @yolo from "./fixtures/modes/any.priv.sss"
+
+import { @claude } from "../index.mld"
+
+const @stub = `${@root}/claude/tests/fixtures/run/bin/claude`
+const @sandboxOff = '{"sandbox":{"enabled":false}}'
+
+>> The arguments the stub saw, joined with |. js because mlld reads the
+>> JSON-looking --settings argument back as an object.
+exe @argv(out) = js {
+  return String(out).split("\n").filter((l) => l.startsWith("arg=")).map((l) => l.slice(4)).join("|");
+}
+
+const @any = @claude("hi", { claudeBin: @stub })
+const @test_any_skips_permissions = @argv(@any) == `-p|--output-format|json|--model|sonnet|--dangerously-skip-permissions|--settings|${@sandboxOff}`
+
+>> A call may lower the mode: approve "none" keeps the sandbox off.
+const @none = @claude("hi", { claudeBin: @stub, harness: { approve: "none" } })
+const @test_lowered_to_none = @argv(@none) == `-p|--output-format|json|--model|sonnet|--permission-mode|dontAsk|--settings|${@sandboxOff}`
+
+>> and may turn the sandbox on.
+const @sandboxed = @claude("hi", { claudeBin: @stub, harness: { sandbox: "on" } })
+const @test_sandbox_turned_on = @argv(@sandboxed) == '-p|--output-format|json|--model|sonnet|--dangerously-skip-permissions|--settings|{"sandbox":{"enabled":true,"failIfUnavailable":true}}'
