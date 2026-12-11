@@ -12,8 +12,7 @@ show @opencode("What is REST?")
 const @review = @opencode("Review code in src/", {
   model: "anthropic/claude-sonnet-4-5",
   dir: @root,
-  stream: true,
-  bypass: true
+  stream: true
 })
 ```
 
@@ -40,7 +39,7 @@ Runs `opencode run --format json` and returns the final agent message. Session i
 | `system` | string | — | Prepended to the prompt. Opencode has no per-call system flag — agents carry their own prompts — so this is the only per-invocation hook. |
 | `agent` | string | — | Opencode agent name (`--agent`). |
 | `variant` | string | — | Reasoning variant: `minimal` \| `high` \| `max`. Maps to `--variant`. |
-| `bypass` | boolean | — | Adds `--dangerously-skip-permissions`. Required whenever `tools` is set, and generally needed for any tool call in non-interactive runs. |
+| `bypass` | boolean | — | A request for `approve: "any"`: refuses before opencode starts unless the harness mode's `approve` is `"any"`, which already passes `--dangerously-skip-permissions`. It adds no flag of its own (see Harness mode). |
 | `stream` | boolean | — | Stream chunks through `@opencodeStreamFormat`. The adapter also emits session id + token usage + cost metadata. |
 | `sessionId` | string | — | Explicit conversation tracking id (`ses_...`). Case-sensitive. |
 | `resume` | string | — | Explicit resume session id. Equivalent to `opencode run -s <id>`. |
@@ -72,14 +71,32 @@ const @r = @opencode("What's your codename?", {
 >> Explicit resume
 const @followup = @opencode("Keep going", { resume: "ses_28591e74fffey5oyFDw6nSuzpk" })
 
->> mlld tool bridging — requires bypass so tool calls aren't blocked on permissions
+>> mlld tool bridging; the harness mode decides whether opencode's asks are approved
 exe @getOrders() = js { return JSON.stringify([{ id: 1 }]); }
 
 const @summary = @opencode("Call getOrders and summarise the results.", {
-  tools: [@getOrders],
-  bypass: true
+  tools: [@getOrders]
 })
 ```
+
+### Harness mode
+
+A harness profile or a policy can set opencode's own mode: `approve`, `sandbox` and `brief` (see "Harness modes" in mlld's `config-files` and `policy-basics` docs). `@opencode` exports the `@harness` adapter mlld uses to pass the mode on, and reads the result as `@mx.llm.mode`:
+
+| Mode | What opencode is given |
+|---|---|
+| `approve` unset | no flag, as before |
+| `approve: "none"` | no flag: `opencode run` rejects every permission ask unless `--dangerously-skip-permissions` is given |
+| `approve: "any"` | `--dangerously-skip-permissions` |
+| `approve: "governor"` | refused before opencode starts: opencode has no approval reviewer |
+| `approve: "mlld"` | refused before opencode starts (not built yet) |
+| `sandbox` (either value) | refused before opencode starts: opencode has no sandbox of its own |
+| `brief` | mlld's brief (`@describe` from `@mlld/protect`) put before the prompt, after `config.system` |
+
+- `approve: "any"` comes only from a `.priv.sss` file brought in with `import policy`. Under `@mlld/danger`, the flag also needs `* { allow!: ["cmd:opencode:*:--dangerously-skip-permissions"] }` in that same `.priv.sss`.
+- `config.bypass` stays as a request (owner decision fjncnom2 B). Before opencode starts, `@opencode` checks it with `@modeRefusal` from `@mlld/protect` and refuses it unless the mode's `approve` is `"any"`. An unset mode does not allow it.
+- Your opencode config's own `allow` rules still apply under `approve: "none"`; mlld's box bounds what they can reach. A profile's `fs.protect` and `fs.hide` rules are not passed to opencode yet: mlld's box enforces them, and the trace reports them as not honoured.
+- With `@mlld/codex` under the same policy, `config.tools` may need `approve: "any"` from a `.priv.sss` file, if codex's `approval_policy="never"` does not run MCP tool calls under `codex exec` (unverified).
 
 ### Session tracking and resume
 

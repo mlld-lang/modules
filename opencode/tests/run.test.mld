@@ -39,7 +39,8 @@ const @plain = @runOpencode("hi", "/work", "openrouter/z-ai/glm-5.1", "", "", ""
 const @test_plain_line = @plain == <@root/opencode/tests/fixtures/run/expected/plain.txt>
 
 >> Every flag, values with spaces, quotes and $, and the prompt folded onto one line.
-const @everyFlag = @runOpencode(@multi, "/work dir", "m/x", "build", "high", "1", @cfgJson, "", "", "/tmp/data home", "/tmp/state", "1", "1", "", @argStub)
+>> The sixth argument is the harness mode's flags.
+const @everyFlag = @runOpencode(@multi, "/work dir", "m/x", "build", "high", "--dangerously-skip-permissions", @cfgJson, "", "", "/tmp/data home", "/tmp/state", "1", "1", "", @argStub)
 const @test_every_flag_line = @everyFlag == <@root/opencode/tests/fixtures/run/expected/every-flag.txt>
 
 >> Without escapePrompt the prompt keeps its carriage return and newlines.
@@ -48,3 +49,12 @@ const @test_resume_unfolded_line = @resumedUnfolded == <@root/opencode/tests/fix
 
 const @forkedDirect = @runOpencode("hi", "/work", "m", "", "", "", "", "1", "ses_abc", "", "", "", "1", "1", @argStub)
 const @test_fork_line = @forkedDirect == <@root/opencode/tests/fixtures/run/expected/fork.txt>
+
+>> ── #dec-fjncnom2 B: config.bypass is a request ──
+
+>> With no harness mode set nothing allows approve "any", so config.bypass
+>> refuses before opencode starts, and no flag is added.
+const @bypassAsked = try @opencode("hi", { opencodeBin: @stub, dir: "/work", bypass: true })
+const @test_bypass_request_refused_without_mode = !@bypassAsked.ok && @bypassAsked.error.message.includes("asks for approve \"any\"")
+const @unset = @opencode("hi", { opencodeBin: @stub, dir: "/work" })
+const @test_unset_mode_passes_no_flag = @unset == "stub opencode: run --format json --dir /work -m openrouter/z-ai/glm-5.1 hi "

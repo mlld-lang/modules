@@ -1,0 +1,24 @@
+>> @opencode under a harness mode (D330): the policy sets `approve: "none"`
+>> and turns the brief on, and the stub opencode shows what it was given.
+>> config.bypass is a request checked against the mode (#dec-fjncnom2 B).
+>> No model is called. `approve: "any"` is in modes-any.test.mld.
+>> opencode cannot express `approve: "governor"` or any `sandbox`: those refuse
+>> before opencode starts, which stops the whole run, so they are not rows here.
+>> Run: mlld test opencode/tests/
+
+policy @modes = { * { harness: { approve: "none", brief: "keep to src/" } } }
+
+import { @opencode } from "../index.mld"
+
+const @stub = `${@root}/opencode/tests/fixtures/bin/opencode`
+
+>> none: no flag, since `opencode run` already rejects every ask; the brief and
+>> the program's text go before the prompt, folded onto one line.
+const @none = @opencode("hi", { opencodeBin: @stub, dir: "/work" })
+const @test_none_passes_no_flag = @none.startsWith("stub opencode: run --format json --dir /work -m openrouter/z-ai/glm-5.1 mlld runs this session inside its sandbox.")
+const @test_none_no_skip_flag = !@none.includes("--dangerously-skip-permissions")
+const @test_brief_before_prompt = @none.includes("From the program: keep to src/ hi ")
+
+>> config.bypass above the mode refuses before opencode starts.
+const @bypassAsked = try @opencode("hi", { opencodeBin: @stub, dir: "/work", bypass: true })
+const @test_bypass_request_refused = !@bypassAsked.ok && @bypassAsked.error.message.includes("above the harness mode's approve (none)")
