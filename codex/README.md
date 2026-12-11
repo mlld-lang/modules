@@ -38,13 +38,13 @@ Runs `codex exec` and returns the final agent message. Output is parsed from `co
 | `model` | string | `"gpt-5.4"` | Codex model id |
 | `dir` | string | `@root` | Working directory for the run |
 | `system` | string | — | Prepended to the prompt. Codex has no `--append-system-prompt`, so this is the only per-call hook without clobbering `base_instructions`. |
-| `sandbox` | string | — | `read-only` \| `workspace-write` \| `danger-full-access`. When omitted, `workspace-write` (or no sandbox if `config.bypass` is set). |
-| `bypass` | boolean | — | Opt into `--dangerously-bypass-approvals-and-sandbox`. **Required when `tools` is set** — codex's default on-request approval auto-cancels MCP tool calls in non-interactive exec mode and returns `user cancelled MCP tool call` as the tool result. Ignored when `sandbox` is explicit. |
+| `sandbox` | string | — | `read-only` \| `workspace-write` \| `danger-full-access`. When omitted, the harness mode's sandbox, else `workspace-write`. A request: `danger-full-access` refuses unless the harness mode has `sandbox: "off"` (see Harness mode). |
+| `bypass` | boolean | — | A request for `approve: "any"`: refuses before codex starts unless the harness mode's `approve` is `"any"`, which already passes `--dangerously-bypass-approvals-and-sandbox`. It adds no flag of its own. |
 | `search` | boolean | — | Adds `--search` for live web search. |
 | `stream` | boolean | — | Stream chunks through `@codexStreamFormat`. The adapter also emits session id + token usage metadata. |
 | `sessionId` | string | — | Explicit conversation tracking id (UUID, any case). Captured on the first call so the interpreter can persist it into subsequent resumes. |
 | `resume` | string | — | Explicit resume session id. Equivalent to `codex exec resume <id>`. |
-| `tools` | array | — | Standard mlld `llm` tools convention. The runtime builds an MCP bridge at `@mx.llm.config` and this module passes every server to codex as one `-c 'mcp_servers={ … }'` override, which codex adds to the servers in your own `config.toml`. Requires `bypass: true`. Codex cannot selectively gate its native tools, so `@mx.llm.native` is informational only. |
+| `tools` | array | — | Standard mlld `llm` tools convention. The runtime builds an MCP bridge at `@mx.llm.config` and this module passes every server to codex as one `-c 'mcp_servers={ … }'` override, which codex adds to the servers in your own `config.toml`. Tool calls need a harness mode that lets them run (see Harness mode). Codex cannot selectively gate its native tools, so `@mx.llm.native` is informational only. |
 | `codexBin` | string | `codex` on PATH | Absolute path to a file named `codex` to run instead, e.g. a stub in tests. Its folder goes first on PATH for the call, so a policy's command rules still see the program as `codex`. Any other file name, a missing file, a relative path, or a path containing `:` is refused. |
 
 ```mlld
@@ -71,14 +71,35 @@ const @r = @codex("What's your codename?", {
 >> Explicit resume
 const @followup = @codex("Keep going", { resume: "019d7a01-b45a-7c90-baea-3c0238ee02c8" })
 
->> mlld tool bridging — requires bypass so MCP tool calls are auto-approved
+>> mlld tool bridging; the harness mode decides whether codex runs the calls
 exe @getOrders() = js { return JSON.stringify([{ id: 1 }]); }
 
 const @summary = @codex("Call getOrders and summarise the results.", {
-  tools: [@getOrders],
-  bypass: true
+  tools: [@getOrders]
 })
 ```
+
+### Harness mode
+
+A harness profile or a policy can set codex's own mode: `approve`, `sandbox` and `brief` (see "Harness modes" in mlld's `config-files` and `policy-basics` docs). `@codex` exports the `@harness` adapter mlld uses to pass the mode on, and reads the result as `@mx.llm.mode`:
+
+| Mode | What codex is given |
+|---|---|
+| `approve` unset | no approval flag; your codex config decides |
+| `approve: "none"` | `-c approval_policy="never"` (`codex exec` has no `-a`) |
+| `approve: "governor"` | `-c approval_policy="on-request" -c approvals_reviewer="auto_review"` |
+| `approve: "any"` | `--dangerously-bypass-approvals-and-sandbox`, which also turns codex's sandbox off |
+| `approve: "mlld"` | refused before codex starts (not built yet) |
+| `sandbox: "on"` | `-s workspace-write` |
+| `sandbox: "off"` | `-s danger-full-access` |
+| `sandbox` unset | `config.sandbox`, else `-s workspace-write`, as before |
+| `brief` | mlld's brief (`@describe` from `@mlld/protect`) put before the prompt, after `config.system` |
+
+- `approve: "any"` with `sandbox: "on"` refuses before codex starts: codex has no mode that approves everything and keeps its sandbox.
+- `approve: "any"` comes only from a `.priv.sss` file brought in with `import policy`. Under `@mlld/danger`, the bypass flag also needs `* { allow!: ["cmd:codex:*:--dangerously-bypass-approvals-and-sandbox"] }` in that same `.priv.sss`.
+- `config.bypass` and `config.sandbox` stay as requests (owner decision fjncnom2 B). Before codex starts, `@codex` checks them with `@modeRefusal` from `@mlld/protect` and refuses one above the mode: `bypass: true` needs `approve: "any"`, and `sandbox: "danger-full-access"` needs `sandbox: "off"`. An unset mode allows neither. `read-only` or `workspace-write` keeps the sandbox on and always runs; under the bypass flag it swaps the flag for `-c approval_policy="never"` with that sandbox.
+- **Tools.** Codex's on-request approval auto-cancels MCP tool calls in non-interactive `exec` ("user cancelled MCP tool call"). `approve: "none"` passes `approval_policy="never"`, which may run them. If it does not, `config.tools` needs `approve: "any"` from a `.priv.sss` file. Whether `approval_policy="never"` runs MCP calls under `codex exec` is unverified.
+- The brief does not go to codex's auto reviewer (`[auto_review].policy`), since whether `-c` reaches that key is unverified. A profile's `fs.protect` and `fs.hide` rules are not passed to codex yet: mlld's box enforces them, and the trace reports them as not honoured.
 
 ### Session tracking and resume
 
@@ -147,7 +168,7 @@ Codex's rollout format is not documented and changes between versions. The test 
 ## Known limitations
 
 - **No per-tool native gating.** Codex exposes its built-in tools (shell, apply_patch, web_search) wholesale — there's no equivalent to claude's `--allowedTools`. When `config.tools` is set, mlld bridges are added *alongside* codex's native tools.
-- **MCP approval in exec mode.** Codex 0.118 requires approval for MCP tool calls even in non-interactive `exec`, and auto-cancels if no human is available. This module surfaces the escape hatch via `config.bypass: true`.
+- **MCP approval in exec mode.** Codex 0.118 requires approval for MCP tool calls even in non-interactive `exec`, and auto-cancels if no human is available. The escape hatch is now the harness mode, not `config.bypass` (see Harness mode).
 - **Box VFS isolation is partial.** The runtime passes the mlld VFS bridge through, but codex's native shell/apply_patch still hit the real filesystem. Use claude if you need strict box isolation.
 
 ## License

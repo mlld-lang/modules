@@ -1,0 +1,40 @@
+>> @codex under `approve: "any"` and `sandbox: "off"`, which only a .priv.sss
+>> brought in with `import policy` may set (D327, D330). The stub codex shows
+>> the flags. No model is called.
+>> Run: mlld test codex/tests/
+
+import policy @yolo from "./fixtures/modes/any.priv.sss"
+
+import { @codex } from "../index.mld"
+
+const @argStub = `${@root}/codex/tests/fixtures/run/bin/codex`
+
+exe @argv(out) = js {
+  return String(out).split("\n").filter((l) => l.startsWith("arg=")).map((l) => l.slice(4)).join("|");
+}
+
+const @bypassLine = "exec|--json|--skip-git-repo-check|--dangerously-bypass-approvals-and-sandbox|-m|gpt-5.4|-"
+
+>> any: codex's bypass flag, which also turns its sandbox off.
+const @any = @codex("hi", { codexBin: @argStub })
+const @test_any_bypass_line = @argv(@any) == @bypassLine
+
+>> config.bypass is within the mode now, and adds nothing.
+const @asked = @codex("hi", { codexBin: @argStub, bypass: true })
+const @test_bypass_request_runs = @argv(@asked) == @bypassLine
+
+>> A sandbox request keeps codex's sandbox on: never with that sandbox.
+const @readOnly = @codex("hi", { codexBin: @argStub, sandbox: "read-only" })
+const @test_read_only_request_narrows_bypass = @argv(@readOnly) == "exec|--json|--skip-git-repo-check|-s|read-only|-c|approval_policy=\"never\"|-m|gpt-5.4|-"
+
+>> approve "none" with the sandbox off: danger-full-access, and a request for it runs.
+const @none = @codex("hi", { codexBin: @argStub, harness: { approve: "none" } })
+const @noneLine = "exec|--json|--skip-git-repo-check|-s|danger-full-access|-c|approval_policy=\"never\"|-m|gpt-5.4|-"
+const @test_none_sandbox_off_line = @argv(@none) == @noneLine
+const @fullAccess = @codex("hi", { codexBin: @argStub, sandbox: "danger-full-access", harness: { approve: "none" } })
+const @test_full_access_request_runs = @argv(@fullAccess) == @noneLine
+
+>> codex cannot approve everything and keep its sandbox: any with the sandbox
+>> turned on (`harness: { sandbox: "on" }`) refuses before codex starts, as
+>> `sandbox: "on"` not honoured. That refusal stops the whole run rather than
+>> one `try`, so it is not a row here.

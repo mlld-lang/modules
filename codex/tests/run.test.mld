@@ -46,14 +46,20 @@ const @test_default_no_full_auto = !@argv(@plain).includes("--full-auto")
 const @readOnly = @runCodex("hi", @workdir, "gpt-5.4", "read-only", "", "", "", "", "", "", @argStub)
 const @test_read_only_line = @argv(@readOnly) == "exec|--json|--skip-git-repo-check|-s|read-only|-m|gpt-5.4|-"
 
-const @bypassed = @runCodex("hi", @workdir, "gpt-5.4", "", "", "1", "", "", "", "", @argStub)
+>> modeArgs (the harness mode's flags) holding the bypass flag drops -s.
+const @bypassFlag = "--dangerously-bypass-approvals-and-sandbox"
+const @bypassed = @runCodex("hi", @workdir, "gpt-5.4", "", "", @bypassFlag, "", "", "", "", @argStub)
 const @test_bypass_line = @argv(@bypassed) == "exec|--json|--skip-git-repo-check|--dangerously-bypass-approvals-and-sandbox|-m|gpt-5.4|-"
+
+>> Other mode flags are each their own argument, beside the sandbox.
+const @governed = @runCodex("hi", @workdir, "gpt-5.4", "", "", "-c approval_policy=\"on-request\" -c approvals_reviewer=\"auto_review\"", "", "", "", "", @argStub)
+const @test_mode_args_split = @argv(@governed) == "exec|--json|--skip-git-repo-check|-s|workspace-write|-c|approval_policy=\"on-request\"|-c|approvals_reviewer=\"auto_review\"|-m|gpt-5.4|-"
 
 >> codex refuses a sandbox flag after the resume and fork subcommands.
 const @resumedDirect = @runCodex("hi", @workdir, "gpt-5.4", "", "", "", "", "1", @sid, "", @argStub)
 const @test_resume_sandbox_before_subcommand = @argv(@resumedDirect) == `exec|-s|workspace-write|resume|${@sid}|--json|--skip-git-repo-check|-m|gpt-5.4|-`
 
-const @resumedBypass = @runCodex("hi", @workdir, "gpt-5.4", "", "", "1", "", "1", @sid, "", @argStub)
+const @resumedBypass = @runCodex("hi", @workdir, "gpt-5.4", "", "", @bypassFlag, "", "1", @sid, "", @argStub)
 const @test_resume_bypass_before_subcommand = @argv(@resumedBypass) == `exec|--dangerously-bypass-approvals-and-sandbox|resume|${@sid}|--json|--skip-git-repo-check|-m|gpt-5.4|-`
 
 const @forkedDirect = @runCodex("hi", @workdir, "gpt-5.4", "", "", "", "", "1", @sid, "1", @argStub)
@@ -71,7 +77,7 @@ const @mcpTwoExpected = <@root/codex/tests/fixtures/run/mcp-two.expected>
 const @test_mcp_two_servers_one_table = @mcpTwo == @mcpTwoExpected
 const @test_mcp_missing_file_is_empty = @codexMcpConfigArg(`${@root}/codex/tests/fixtures/run/absent.json`) == ""
 
-const @mcpBypassed = @runCodex("hi", @workdir, "gpt-5.4", "", "", "1", @mcpTwo, "", "", "", @argStub)
+const @mcpBypassed = @runCodex("hi", @workdir, "gpt-5.4", "", "", @bypassFlag, @mcpTwo, "", "", "", @argStub)
 const @test_mcp_single_argument = @argv(@mcpBypassed) == `exec|--json|--skip-git-repo-check|--dangerously-bypass-approvals-and-sandbox|-m|gpt-5.4|-c|${@mcpTwoExpected}|-`
 
 const @mcpForked = @runCodex("hi", @workdir, "gpt-5.4", "", "", "", @mcpTwo, "1", @sid, "1", @argStub)
@@ -81,6 +87,20 @@ const @test_mcp_fork_line = @argv(@mcpForked) == `exec|-s|workspace-write|fork|$
 >> arrives as one -c holding the mlld_tools server.
 exe @greet(name) = js { return "hi " + name; }
 tools @greeting = { greet: { call: @greet } }
-const @bridged = @codex("hi", { codexBin: @argStub, bypass: true, tools: [@greeting] })
+const @bridged = @codex("hi", { codexBin: @argStub, tools: [@greeting] })
 const @bridgedArgs = @argv(@bridged).split("|")
 const @test_tools_bridge_one_c = @bridgedArgs.filter(@item == "-c").length == 1 && @argv(@bridged).includes("|-c|mcp_servers={ mlld_tools = { command = ")
+
+>> ── #dec-fjncnom2 B: config.bypass and config.sandbox are requests ──
+
+>> With no harness mode set, nothing allows approve "any" or sandbox "off", so
+>> both refuse before codex starts, and no bypass flag is ever added.
+const @bypassAsked = try @codex("hi", { codexBin: @argStub, bypass: true })
+const @test_bypass_request_refused_without_mode = !@bypassAsked.ok && @bypassAsked.error.message.includes("asks for approve \"any\"")
+const @fullAccessAsked = try @codex("hi", { codexBin: @argStub, sandbox: "danger-full-access" })
+const @test_full_access_request_refused_without_mode = !@fullAccessAsked.ok && @fullAccessAsked.error.message.includes("asks for sandbox \"off\"")
+
+>> A sandbox request that keeps codex's sandbox on is never above the mode.
+const @readOnlyAsked = @codex("hi", { codexBin: @argStub, sandbox: "read-only" })
+const @test_read_only_request_runs = @argv(@readOnlyAsked) == "exec|--json|--skip-git-repo-check|-s|read-only|-m|gpt-5.4|-"
+const @test_unset_mode_passes_no_mode_flag = @argv(@codex("hi", { codexBin: @argStub })) == "exec|--json|--skip-git-repo-check|-s|workspace-write|-m|gpt-5.4|-"
