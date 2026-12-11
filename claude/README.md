@@ -30,6 +30,27 @@ mlld runs `claude` inside a fence that limits what it may write. `@claude` decla
 
 Everything else is read-only to claude, including a `dir` outside the project. The paths are written into the module, so a `CLAUDE_CONFIG_DIR` pointing somewhere else is not granted. Each path must exist: a call refuses, naming the missing one, while importing the module still works. This profile replaces any `llm.harness` profile in your `mlld-config.json` for these functions. `@haiku`, `@sonnet` and `@opus` call `@claude`, so they run under the same fence.
 
+### Harness mode
+
+A harness profile or a policy can set claude's own mode: `approve`, `sandbox` and `brief` (see "Harness modes" in mlld's `config-files` and `policy-basics` docs). `@claude` exports the `@harness` adapter mlld uses to pass the mode on, and reads the result as `@mx.llm.mode`:
+
+| Mode | What claude is given |
+|---|---|
+| `approve` unset | no flag; your claude settings decide |
+| `approve: "none"` | `--permission-mode dontAsk`: anything not pre-allowed is denied |
+| `approve: "governor"` | `--permission-mode auto`: claude's auto-mode classifier approves |
+| `approve: "any"` | `--dangerously-skip-permissions` |
+| `approve: "mlld"` | refused before claude starts (not built yet) |
+| `sandbox: "on"` | `--settings '{"sandbox":{"enabled":true,"failIfUnavailable":true}}'` |
+| `sandbox: "off"` | `--settings '{"sandbox":{"enabled":false}}'` |
+| `brief` | mlld's brief (`@describe` from `@mlld/protect`) appended to the system prompt, after `config.system` |
+
+A set mode flag takes precedence over your claude settings for that setting. The brief is on by default under `approve: "governor"`; it goes in the system prompt, not in claude's `autoMode` settings, so the auto-mode classifier reads it only as part of the conversation. `approve: "any"` comes only from a `.priv.sss` file brought in with `import policy`. Under `@mlld/danger`, `--dangerously-skip-permissions` also needs `* { allow!: ["cmd:claude:*:--dangerously-skip-permissions"] }` in that same `.priv.sss`. A profile's `fs.protect` and `fs.hide` rules are not passed to claude as deny rules yet: mlld's box enforces them, and the trace reports them as not honoured.
+
+Not checked against a running claude: that `sandbox.failIfUnavailable` is honoured, and that claude's own sandbox starts inside mlld's box.
+
+The same policy can run other harnesses: `@mlld/codex` with `config.tools` may need `approve: "any"` from a `.priv.sss` file, if codex's `approval_policy="never"` does not run MCP tool calls under `codex exec` (unverified; see the `@mlld/codex` README).
+
 ### Isolation
 
 `CLAUDECODE` is always unset so child processes aren't blocked by the nested-session guard.
@@ -50,7 +71,7 @@ Core invocation. All other exes delegate to this.
 | `dir` | string | `@root` | Working directory for tool operations |
 | `tools` | array | — | Tool access: strings for built-in tools, exe refs for mlld functions |
 | `stream` | boolean | — | Enable token streaming |
-| `system` | string | — | Appended system prompt |
+| `system` | string | — | Appended system prompt; the harness mode's brief, when on, comes after it |
 | `bare` | boolean | `false` | Full isolation: skip CLAUDE.md, hooks, plugins. Requires `ANTHROPIC_API_KEY`. |
 | `sessionId` | string | auto-generated | Session UUID for conversation tracking. Every call gets a session (generated if omitted). |
 | `resume` | string | — | Session UUID to resume. Uses `--resume`, no tools. The prompt is appended to the existing conversation. |

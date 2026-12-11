@@ -1,0 +1,35 @@
+>> @claude under a harness mode (D330): the policy sets `approve: "governor"`
+>> and `sandbox: "on"`, a call's `config.harness` lowers `approve` to "none",
+>> and the stub claude shows the flags @harness.configure turned them into.
+>> No model is called. `approve: "any"` is in modes-any.test.mld.
+>> Run: mlld test claude/tests/
+
+policy @modes = { * { harness: { approve: "governor", sandbox: "on" } } }
+
+import { @claude } from "../index.mld"
+
+const @stub = `${@root}/claude/tests/fixtures/run/bin/claude`
+const @sandboxOn = '{"sandbox":{"enabled":true,"failIfUnavailable":true}}'
+
+>> The arguments the stub saw, joined with |. js because mlld reads the
+>> JSON-looking --settings argument back as an object.
+exe @argv(out) = js {
+  return String(out).split("\n").filter((l) => l.startsWith("arg=")).map((l) => l.slice(4)).join("|");
+}
+
+>> governor: auto mode, the sandbox on, and the brief (on by default under
+>> governor) appended to the system prompt.
+const @governor = @claude("hi", { claudeBin: @stub })
+const @governorArgs = @argv(@governor)
+const @test_governor_permission_mode_auto = @governorArgs.endsWith(`|--permission-mode|auto|--settings|${@sandboxOn}`)
+const @test_governor_brief_in_system_prompt = @governorArgs.includes("|--append-system-prompt|mlld runs this session inside its sandbox.")
+const @ownSystem = @claude("hi", { claudeBin: @stub, system: "be plain" })
+const @test_governor_brief_follows_own_system = @argv(@ownSystem).includes("|--append-system-prompt|be plain|")
+
+>> none: dontAsk, the sandbox still on, and no brief.
+const @none = @claude("hi", { claudeBin: @stub, harness: { approve: "none" } })
+const @test_none_permission_mode_dont_ask = @argv(@none) == `-p|--output-format|json|--model|sonnet|--permission-mode|dontAsk|--settings|${@sandboxOn}`
+
+>> A call may not raise the mode.
+const @raised = try @claude("hi", { claudeBin: @stub, harness: { approve: "any" } })
+const @test_raise_refused = !@raised.ok && @raised.error.message.includes("config.harness")
