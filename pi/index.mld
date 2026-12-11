@@ -13,6 +13,7 @@ mlld-version: ">=2.2.0"
 needs { js: [], node: [] }
 
 import { @HOME, @PATH } from @input
+import { @describe } from "@mlld/protect"
 
 >> Stream format adapter for Pi CLI JSONL output (pi --mode json)
 >> Maps pi's AgentEvent types to mlld's stream format conventions
@@ -312,7 +313,52 @@ exe @piResult(inputValue, session) = match [
 >>   - pi-mcp-adapter extension loads MCP servers from config
 >>   - Built-in pi tools can be selectively enabled via @mx.llm.native
 >>   - Use config.noTools: true to disable all tools
-llm @pi(prompt, config) using { harness: { write: [".", "~/.pi/agent"], net: "open" } } with { stream: @config.stream, stream_format: @piStreamFormat } = [
+>> ── Harness mode (D330) ──
+>>
+>> mlld resolves the call's `approve`, `sandbox` and `brief` from config
+>> `llm.harness`, the definition's `using { harness }` and the policy's
+>> `* { harness }`, then calls `@harness.configure` with the plan before
+>> anything starts. A level `capabilities` does not list refuses the call.
+>> pi (1.8.0) has no approval or sandbox flags: it runs every tool it has
+>> without asking and has no sandbox of its own. So it can express only
+>> approve "any" and sandbox "off", which need no flag; none, governor, mlld
+>> and sandbox "on" refuse before pi starts. pi's `-a`/`--approve` trusts
+>> project-local files and is not tool approval, so it is never used here.
+>> The brief is appended to the system prompt, after config.system.
+>> `fs.protect` and `fs.hide` are not passed to pi, so they are reported as
+>> not honoured (mlld's box still enforces them).
+pure @configureHarness(plan) = [
+  let @fs = @plan.fs ? @plan.fs : {}
+  let @protects = @fs.protect ? @fs.protect.length() > 0 : false
+  let @hides = @fs.hide ? @fs.hide.length() > 0 : false
+  => {
+    args: [],
+    settings: { brief: @plan.brief ? @describe(@plan) : "" },
+    env: {},
+    honored: { approve: true, sandbox: true, brief: true, "fs.protect": !@protects, "fs.hide": !@hides }
+  }
+]
+
+const @harness = {
+  configure: @configureHarness,
+  capabilities: { approve: ["any"], sandbox: ["off"], brief: true }
+}
+
+>> config.system, then the brief when the mode gives one.
+exe @piSystem(system, mode) = [
+  let @own = @system.isString() ? @system : ""
+  let @settings = @mode && @mode.settings ? @mode.settings : {}
+  let @brief = @settings.brief.isString() ? @settings.brief : ""
+  => match [
+    @own && @brief => `${@own}
+
+${@brief}`
+    @brief => @brief
+    * => @own
+  ]
+]
+
+llm @pi(prompt, config) using { harness: { fs: { write: [".", "~/.pi/agent"] }, net: "open" } } with { stream: @config.stream, stream_format: @piStreamFormat } = [
   let @cfg = @config ? @config : {}
   let @dir = @cfg.dir ? @cfg.dir : ""
   let @provider = @cfg.provider ? @cfg.provider : ""
@@ -336,7 +382,10 @@ llm @pi(prompt, config) using { harness: { write: [".", "~/.pi/agent"], net: "op
     * => { noTools: "", native: "", mcpConfig: "" }
   ]
 
-  let @systemArg = @cfg.system.isString() ? @cfg.system : ""
+  >> The harness mode mlld resolved for this call gives pi no flag; its brief,
+  >> when on, joins the system prompt.
+  let @mode = @mx.llm && @mx.llm.mode ? @mx.llm.mode : {}
+  let @systemArg = @piSystem(@cfg.system, @mode)
 
   >> Note: Requires pi-mcp-adapter installed: pi install npm:pi-mcp-adapter
   let @session = @piSession(@cfg)
@@ -842,5 +891,6 @@ export {
   @runPi,
   @piSession,
   @piResult,
-  @conversation
+  @conversation,
+  @harness
 }

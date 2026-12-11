@@ -61,7 +61,7 @@ This is the same pattern as the Claude and Opencode modules.
 | `model` | Model pattern or provider/id (default: provider default) |
 | `provider` | Provider name: google, anthropic, openai, etc. (default: google) |
 | `dir` | Working directory (default: @root) |
-| `system` | System prompt appended to default. pi reads it from a temporary file that `@pi` removes with `rm` afterwards, so a policy that denies `rm` refuses a call that sets it |
+| `system` | System prompt appended to default; the harness mode's brief, when on, comes after it. pi reads it from a temporary file that `@pi` removes with `rm` afterwards, so a policy that denies `rm` refuses a call that sets it |
 | `tools` | Tool collection or array of tool references |
 | `noTools` | Boolean, disable all tools |
 | `thinking` | Thinking level: off, minimal, low, medium, high, xhigh |
@@ -103,6 +103,21 @@ mlld runs `pi` inside a fence that limits what it may write. `@pi` declares its 
 
 Everything else is read-only to pi, including a `dir` outside the project. The paths are written into the module, so a `PI_CODING_AGENT_DIR` (or a `config.agentDir`) pointing somewhere else is not granted. Each path must exist: a call refuses, naming the missing one, while importing the module still works. This profile replaces any `llm.harness` profile in your `mlld-config.json` for these functions. `@haiku`, `@sonnet` and `@opus` call `@pi`, so they run under the same fence.
 
+## Harness mode
+
+A harness profile or a policy can set a harness's own mode: `approve`, `sandbox` and `brief` (see "Harness modes" in mlld's `config-files` and `policy-basics` docs). `@pi` exports the `@harness` adapter mlld uses to pass the mode on. pi has no approval or sandbox flags: it runs every tool it has without asking, and has no sandbox of its own. So:
+
+| Mode | What pi is given |
+|---|---|
+| `approve` and `sandbox` unset | nothing, as before |
+| `approve: "any"`, `sandbox: "off"` | nothing: that is how pi always runs |
+| `approve` `"none"`, `"governor"` or `"mlld"`, or `sandbox: "on"` | refused before pi starts, because pi cannot express it |
+| `brief` | mlld's brief (`@describe` from `@mlld/protect`) appended to the system prompt, after `config.system` |
+
+So a policy that sets `approve: "none"` (or `"governor"`) refuses every `@pi` call; mlld's box still bounds what pi writes and reaches whatever the mode. pi's `-a`/`--approve` flag trusts project-local files and is not tool approval, so `@pi` never passes it for a mode. Use `tools` or `noTools` to limit what pi can run. A profile's `fs.protect` and `fs.hide` rules are not passed to pi: mlld's box enforces them, and the trace reports them as not honoured.
+
+With `@mlld/codex` under the same policy, `config.tools` may need `approve: "any"` from a `.priv.sss` file, if codex's `approval_policy="never"` does not run MCP tool calls under `codex exec` (unverified).
+
 ## Available Built-in Tools
 
 Pi's built-in tools: `read`, `bash`, `edit`, `write`, `grep`, `find`, `ls`
@@ -124,6 +139,7 @@ These can be selectively enabled via the native tools list.
 | `@piSession(config)` | Session id and agent directory for a call |
 | `@piResult(value, session)` | Result with its session id attached |
 | `@conversation` | Find and read saved pi sessions (below) |
+| `@harness` | The harness-mode adapter mlld reads (see Harness mode) |
 
 ## Reading pi sessions: `@conversation`
 
