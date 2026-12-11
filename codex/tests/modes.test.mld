@@ -1,0 +1,38 @@
+>> @codex under a harness mode (D330): the policy sets `approve: "governor"`
+>> and `sandbox: "on"`, a call's `config.harness` lowers `approve` to "none",
+>> and the stub codex shows the flags @harness.configure turned them into.
+>> config.bypass and config.sandbox are requests checked against the mode
+>> (#dec-fjncnom2 B). No model is called. `approve: "any"` is in
+>> modes-any.test.mld.
+>> Run: mlld test codex/tests/
+
+policy @modes = { * { harness: { approve: "governor", sandbox: "on" } } }
+
+import { @codex } from "../index.mld"
+
+const @argStub = `${@root}/codex/tests/fixtures/run/bin/codex`
+
+exe @argv(out) = js {
+  return String(out).split("\n").filter((l) => l.startsWith("arg=")).map((l) => l.slice(4)).join("|");
+}
+
+>> governor: approval through codex's auto reviewer, the sandbox on, and the
+>> brief (on by default under governor) put before the prompt.
+const @governor = @codex("hi", { codexBin: @argStub })
+const @test_governor_line = @argv(@governor) == "exec|--json|--skip-git-repo-check|-s|workspace-write|-c|approval_policy=\"on-request\"|-c|approvals_reviewer=\"auto_review\"|-m|gpt-5.4|-"
+const @test_governor_brief_before_prompt = @governor.includes("stdin=mlld runs this session inside its sandbox.") && @governor.endsWith("\n\nhi")
+
+>> none: approval_policy "never", the sandbox still on, no brief.
+const @none = @codex("hi", { codexBin: @argStub, harness: { approve: "none" } })
+const @test_none_line = @argv(@none) == "exec|--json|--skip-git-repo-check|-s|workspace-write|-c|approval_policy=\"never\"|-m|gpt-5.4|-"
+const @test_none_no_brief = @none.includes("stdin=hi")
+
+>> A stricter sandbox request narrows the mode's.
+const @readOnly = @codex("hi", { codexBin: @argStub, sandbox: "read-only", harness: { approve: "none" } })
+const @test_read_only_request_narrows = @argv(@readOnly) == "exec|--json|--skip-git-repo-check|-s|read-only|-c|approval_policy=\"never\"|-m|gpt-5.4|-"
+
+>> Requests above the mode refuse before codex starts.
+const @bypassAsked = try @codex("hi", { codexBin: @argStub, bypass: true })
+const @test_bypass_request_refused = !@bypassAsked.ok && @bypassAsked.error.message.includes("above the harness mode's approve (governor)")
+const @fullAccessAsked = try @codex("hi", { codexBin: @argStub, sandbox: "danger-full-access" })
+const @test_full_access_request_refused = !@fullAccessAsked.ok && @fullAccessAsked.error.message.includes("the harness mode's sandbox is on")

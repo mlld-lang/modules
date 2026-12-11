@@ -1,5 +1,7 @@
 needs { js: [], node: [] }
 
+import { @describe, @modeRefusal } from "@mlld/protect"
+
 >> ── Stream format adapter for Codex CLI JSONL output (codex exec --json) ──
 const @codexStreamFormat = {
   name: "codex",
@@ -205,15 +207,18 @@ exe @codexMcpConfigArg(configPath) = node {
 >>
 >> codex refuses the sandbox flag after the fork and resume subcommands, and
 >> neither takes --search, so a continue and a fresh run are separate bodies with
->> the sandbox flag in different places. Exactly one of sandbox and bypass is set.
+>> the sandbox flag in different places. modeArgs is the harness mode's flags
+>> (@mx.llm.mode.args joined with spaces), left unquoted so each is its own
+>> argument; they never hold a space. When they hold
+>> --dangerously-bypass-approvals-and-sandbox, sandbox is empty.
 >> The program is written literally because mlld refuses a command whose program
 >> comes from a variable.
-exe @codexExecCmd(prompt, dir, model, sandbox, bypass, search, mcp) = cmd:@dir {
-  codex exec --json --skip-git-repo-check ${sandbox:+-s "$sandbox"} ${bypass:+--dangerously-bypass-approvals-and-sandbox} ${model:+-m "$model"} ${search:+--search} ${mcp:+-c "$mcp"} -
+exe @codexExecCmd(prompt, dir, model, sandbox, modeArgs, search, mcp) = cmd:@dir {
+  codex exec --json --skip-git-repo-check ${sandbox:+-s "$sandbox"} ${modeArgs} ${model:+-m "$model"} ${search:+--search} ${mcp:+-c "$mcp"} -
 } with { stdin: @prompt }
 
-exe @codexContinueCmd(prompt, dir, model, sandbox, bypass, mcp, sub, resumeId) = cmd:@dir {
-  codex exec ${sandbox:+-s "$sandbox"} ${bypass:+--dangerously-bypass-approvals-and-sandbox} "$sub" "$resumeId" --json --skip-git-repo-check ${model:+-m "$model"} ${mcp:+-c "$mcp"} -
+exe @codexContinueCmd(prompt, dir, model, sandbox, modeArgs, mcp, sub, resumeId) = cmd:@dir {
+  codex exec ${sandbox:+-s "$sandbox"} ${modeArgs} "$sub" "$resumeId" --json --skip-git-repo-check ${model:+-m "$model"} ${mcp:+-c "$mcp"} -
 } with { stdin: @prompt }
 
 >> mlld reads only a few named environment variables, so the caller's PATH comes
@@ -243,15 +248,17 @@ exe @codexBinDir(codexBin) = [
 ]
 
 >> doFork branches resumeId (`codex exec fork`) instead of appending to it.
->> mcp is the @codexMcpConfigArg string. codexBin is last so tests can point it
->> at a stub; empty runs `codex` from PATH.
-exe @runCodex(prompt, dir, model, sandbox, search, bypass, mcp, doResume, resumeId, doFork, codexBin) = [
+>> mcp is the @codexMcpConfigArg string. modeArgs is the harness mode's flags
+>> (@codexModeArgs). sandbox empty means workspace-write, unless modeArgs holds
+>> the bypass flag, which turns codex's sandbox off itself. codexBin is last so
+>> tests can point it at a stub; empty runs `codex` from PATH.
+exe @runCodex(prompt, dir, model, sandbox, search, modeArgs, mcp, doResume, resumeId, doFork, codexBin) = [
+  let @bypassing = @modeArgs.includes("--dangerously-bypass-approvals-and-sandbox")
   let @sandboxArg = match [
     @sandbox => @sandbox
-    @bypass => ""
+    @bypassing => ""
     * => "workspace-write"
   ]
-  let @bypassArg = @sandboxArg ? "" : "1"
   let @sub = match [
     @doFork => "fork"
     @doResume => "resume"
@@ -263,10 +270,113 @@ exe @runCodex(prompt, dir, model, sandbox, search, bypass, mcp, doResume, resume
     * => ""
   ]
   => match [
-    @path && @sub => @codexContinueCmd(@prompt, @dir, @model, @sandboxArg, @bypassArg, @mcp, @sub, @resumeId) using { env: { PATH: @path } }
-    @sub => @codexContinueCmd(@prompt, @dir, @model, @sandboxArg, @bypassArg, @mcp, @sub, @resumeId)
-    @path => @codexExecCmd(@prompt, @dir, @model, @sandboxArg, @bypassArg, @search, @mcp) using { env: { PATH: @path } }
-    * => @codexExecCmd(@prompt, @dir, @model, @sandboxArg, @bypassArg, @search, @mcp)
+    @path && @sub => @codexContinueCmd(@prompt, @dir, @model, @sandboxArg, @modeArgs, @mcp, @sub, @resumeId) using { env: { PATH: @path } }
+    @sub => @codexContinueCmd(@prompt, @dir, @model, @sandboxArg, @modeArgs, @mcp, @sub, @resumeId)
+    @path => @codexExecCmd(@prompt, @dir, @model, @sandboxArg, @modeArgs, @search, @mcp) using { env: { PATH: @path } }
+    * => @codexExecCmd(@prompt, @dir, @model, @sandboxArg, @modeArgs, @search, @mcp)
+  ]
+]
+
+>> ── Harness mode (D330) ──
+>>
+>> mlld resolves the call's `approve`, `sandbox` and `brief` from config
+>> `llm.harness`, the definition's `using { harness }` and the policy's
+>> `* { harness }`, then calls `@harness.configure` with the plan before
+>> anything starts. A level `capabilities` does not list refuses the call.
+>> Measured flags (codex-cli 0.154.0, `--help` and argument parsing only):
+>>   approve "none"     -c approval_policy="never" (`codex exec` has no -a)
+>>   approve "governor" -c approval_policy="on-request" -c approvals_reviewer="auto_review"
+>>   approve "any"      --dangerously-bypass-approvals-and-sandbox, which also
+>>                      turns codex's sandbox off, so with sandbox "on" it is
+>>                      not honoured and the call refuses
+>>   approve "mlld"     not listed: it refuses until D317
+>>   sandbox "on"       -s workspace-write
+>>   sandbox "off"      -s danger-full-access
+>>   brief              put before the prompt, after config.system (codex has
+>>                      no system prompt flag)
+>> Unset passes no approval flag; the sandbox then falls back to the module's
+>> own default, -s workspace-write, or config.sandbox.
+>> `fs.protect` and `fs.hide` are not passed to codex yet, so they are reported
+>> as not honoured (mlld's box still enforces them).
+pure @configureHarness(plan) = [
+  let @anySandboxed = @plan.approve == "any" && @plan.sandbox == "on"
+  let @approveArgs = match [
+    @plan.approve == "none" => (["-c", "approval_policy=\"never\""])
+    @plan.approve == "governor" => (["-c", "approval_policy=\"on-request\"", "-c", "approvals_reviewer=\"auto_review\""])
+    @plan.approve == "any" && !@anySandboxed => (["--dangerously-bypass-approvals-and-sandbox"])
+    * => ([])
+  ]
+  let @sandboxMode = match [
+    @plan.approve == "any" => null
+    @plan.sandbox == "on" => "workspace-write"
+    @plan.sandbox == "off" => "danger-full-access"
+    * => null
+  ]
+  let @fs = @plan.fs ? @plan.fs : {}
+  let @protects = @fs.protect ? @fs.protect.length() > 0 : false
+  let @hides = @fs.hide ? @fs.hide.length() > 0 : false
+  => {
+    args: @approveArgs,
+    settings: { sandbox_mode: @sandboxMode, brief: @plan.brief ? @describe(@plan) : "" },
+    env: {},
+    honored: { approve: true, sandbox: !@anySandboxed, brief: true, "fs.protect": !@protects, "fs.hide": !@hides }
+  }
+]
+
+const @harness = {
+  configure: @configureHarness,
+  capabilities: { approve: ["none", "governor", "any"], sandbox: ["on", "off"], brief: true }
+}
+
+>> js because mlld has no throw; a thrown error is what lets callers catch it with `try`.
+exe @codexModeError(message) = js {
+  throw new Error(`codex: ${message}`);
+}
+
+>> #dec-fjncnom2 B: config.bypass and config.sandbox are requests, checked
+>> against the resolved mode before codex starts. config.bypass asks for
+>> approve "any"; config.sandbox "danger-full-access" asks for sandbox "off",
+>> and the other two values for a sandbox, which is never above the mode.
+>> Neither adds a flag: the bypass flag comes only from the mode.
+exe @codexRequest(cfg) = [
+  let @sandbox = match [
+    @cfg.sandbox == "danger-full-access" => "off"
+    @cfg.sandbox => "on"
+    * => null
+  ]
+  => { approve: @cfg.bypass ? "any" : null, sandbox: @sandbox }
+]
+
+>> The mode's flags and the -s value for @runCodex. A config.sandbox within the
+>> mode narrows it: under the bypass flag, read-only or workspace-write swaps
+>> the flag for approval_policy="never" with that sandbox, since codex takes
+>> one or the other.
+exe @codexModeFlags(mode, ownSandbox) = [
+  let @args = @mode && @mode.args ? @mode.args : []
+  let @settings = @mode && @mode.settings ? @mode.settings : {}
+  let @joined = @args.join(" ")
+  let @bypassing = @joined.includes("--dangerously-bypass-approvals-and-sandbox")
+  let @narrowed = @bypassing && @ownSandbox && @ownSandbox != "danger-full-access"
+  let @sandbox = match [
+    @bypassing && !@narrowed => ""
+    @ownSandbox => @ownSandbox
+    @settings.sandbox_mode => @settings.sandbox_mode
+    * => ""
+  ]
+  => { modeArgs: @narrowed ? "-c approval_policy=\"never\"" : @joined, sandbox: @sandbox }
+]
+
+>> config.system, then the brief when the mode gives one.
+exe @codexSystem(system, mode) = [
+  let @own = @system.isString() ? @system : ""
+  let @settings = @mode && @mode.settings ? @mode.settings : {}
+  let @brief = @settings.brief.isString() ? @settings.brief : ""
+  => match [
+    @own && @brief => `${@own}
+
+${@brief}`
+    @brief => @brief
+    * => @own
   ]
 ]
 
@@ -278,13 +388,12 @@ exe @runCodex(prompt, dir, model, sandbox, search, bypass, mcp, doResume, resume
 >> config.codexBin - absolute path to a file named `codex` to run instead of the one on
 >>                    PATH (a test stub); its folder goes first on the call's PATH
 >> config.sandbox   - read-only | workspace-write | danger-full-access
->>                    (default: workspace-write)
->> config.bypass    - boolean, opt into --dangerously-bypass-approvals-and-sandbox
->>                    REQUIRED when `config.tools` is set, because codex's default
->>                    on-request approval auto-cancels MCP tool calls in
->>                    non-interactive exec mode (returns "user cancelled MCP tool
->>                    call" as the tool result). Ignored when `config.sandbox` is
->>                    explicit.
+>>                    (default: the harness mode's sandbox, else workspace-write).
+>>                    A request: danger-full-access refuses unless the harness
+>>                    mode's sandbox is "off" (#dec-fjncnom2 B).
+>> config.bypass    - boolean, a request for approve "any": refuses unless the
+>>                    harness mode's approve is "any", which already passes
+>>                    --dangerously-bypass-approvals-and-sandbox. It adds no flag.
 >> config.search    - enable live web search
 >> config.system    - prepended to the prompt (no --append-system-prompt in codex)
 >> config.stream    - JSONL streaming via stream adapter
@@ -293,8 +402,11 @@ exe @runCodex(prompt, dir, model, sandbox, search, bypass, mcp, doResume, resume
 >> config.tools     - mlld convention: runtime populates @mx.llm.config with a
 >>                    generated MCP bridge JSON. We translate it into codex -c
 >>                    overrides so function/VFS bridges work here.
->>                    Requires `config.bypass: true` to actually execute tool
->>                    calls (see config.bypass above).
+>>                    codex's on-request approval auto-cancels MCP tool calls in
+>>                    non-interactive exec mode ("user cancelled MCP tool call"),
+>>                    so tool calls need approve "none" (approval_policy="never";
+>>                    whether that runs MCP calls under exec is UNVERIFIED) or
+>>                    approve "any" from a .priv.sss.
 >>                    Note: codex cannot selectively gate its native tools, so
 >>                    @mx.llm.native filtering is informational only.
 >>
@@ -305,20 +417,25 @@ exe @runCodex(prompt, dir, model, sandbox, search, bypass, mcp, doResume, resume
 >> - A runtime resume carrying fork (a continue of a recorded conversation) never
 >>   resumes in place: it runs `codex exec fork <id>` and returns the new thread id
 >>   codex reports, so the runtime records the branch this call wrote.
-llm @codex(prompt, config) using { harness: { write: [".", "~/.codex"], net: "open" } } with { stream: @config.stream, stream_format: @codexStreamFormat } = [
+llm @codex(prompt, config) using { harness: { fs: { write: [".", "~/.codex"] }, net: "open" } } with { stream: @config.stream, stream_format: @codexStreamFormat } = [
   let @cfg = @config ? @config : {}
+  >> The harness mode mlld resolved for this call. A request above it refuses
+  >> before codex starts.
+  let @mode = @mx.llm && @mx.llm.mode ? @mx.llm.mode : {}
+  let @why = @modeRefusal(@mode, @codexRequest(@cfg))
+  if @why [ => @codexModeError(@why) ]
   let @dir = @cfg.dir ? @cfg.dir : @root
   let @model = @cfg.model ? @cfg.model : "gpt-5.4"
-  let @sandbox = @cfg.sandbox ? @cfg.sandbox : ""
+  let @flags = @codexModeFlags(@mode, @cfg.sandbox ? @cfg.sandbox : "")
   let @search = @cfg.search ? "1" : ""
-  let @bypass = @cfg.bypass ? "1" : ""
   let @mcp = @mx.llm && @mx.llm.config ? @codexMcpConfigArg(@mx.llm.config) : ""
-  let @finalPrompt = @cfg.system.isString() && @cfg.system != "" ? @prependSystemPrompt(@prompt, @cfg.system) : @prompt
+  let @system = @codexSystem(@cfg.system, @mode)
+  let @finalPrompt = @system != "" ? @prependSystemPrompt(@prompt, @system) : @prompt
   let @resume = @codexResume(@cfg)
   let @doResume = @resume.continue && @resume.sessionId ? "1" : ""
   let @resumeId = @resume.sessionId ? @resume.sessionId : ""
   let @doFork = @doResume && @resume.fork ? "1" : ""
-  let @raw = @runCodex(@finalPrompt, @dir, @model, @sandbox, @search, @bypass, @mcp, @doResume, @resumeId, @doFork, @cfg.codexBin ?? "")
+  let @raw = @runCodex(@finalPrompt, @dir, @model, @flags.sandbox, @search, @flags.modeArgs, @mcp, @doResume, @resumeId, @doFork, @cfg.codexBin ?? "")
   let @parsed = @parseCodexJsonl(@raw)
   let @sessionId = @normalizeCodexSessionId(@parsed.sessionId ?? @resume.sessionId ?? null)
   let @value = match [
@@ -877,4 +994,4 @@ exe @conversationEmit(events, at) = node {
 
 const @conversation = { provider: "codex", locate: @conversationLocate, ingest: @conversationIngest, emit: @conversationEmit }
 
-export { @codex, @codexStreamFormat, @conversation, @parseCodexJsonl, @prependSystemPrompt, @normalizeCodexSessionId, @codexMcpConfigArg, @runCodex }
+export { @codex, @codexStreamFormat, @conversation, @parseCodexJsonl, @prependSystemPrompt, @normalizeCodexSessionId, @codexMcpConfigArg, @runCodex, @harness }
