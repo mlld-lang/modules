@@ -1,0 +1,22 @@
+>> @opencode under `approve: "any"`, which only a .priv.sss brought in with
+>> `import policy` may set (D327, D330). The stub opencode shows the flags.
+>> No model is called.
+>> Run: mlld test opencode/tests/
+
+import policy @yolo from "./fixtures/modes/any.priv.sss"
+
+import { @opencode } from "../index.mld"
+
+const @stub = `${@root}/opencode/tests/fixtures/bin/opencode`
+const @skipLine = "stub opencode: run --format json --dir /work -m openrouter/z-ai/glm-5.1 --dangerously-skip-permissions hi "
+
+const @any = @opencode("hi", { opencodeBin: @stub, dir: "/work" })
+const @test_any_skips_permissions = @any == @skipLine
+
+>> config.bypass is within the mode now, and adds nothing.
+const @asked = @opencode("hi", { opencodeBin: @stub, dir: "/work", bypass: true })
+const @test_bypass_request_runs = @asked == @skipLine
+
+>> A call may lower the mode to none: no flag.
+const @none = @opencode("hi", { opencodeBin: @stub, dir: "/work", harness: { approve: "none" } })
+const @test_lowered_to_none = @none == "stub opencode: run --format json --dir /work -m openrouter/z-ai/glm-5.1 hi "

@@ -1,5 +1,7 @@
 needs { js: [], node: [] }
 
+import { @describe, @modeRefusal } from "@mlld/protect"
+
 >> ── Stream format adapter for Opencode CLI NDJSON events (opencode run --format json) ──
 >>
 >> Aligned with @claudeStreamFormat where possible. Opencode fuses tool-use and
@@ -358,8 +360,10 @@ exe @opencodeInlineConfig(configPath, allowedTools, requestedAgent, hasToolSurfa
 >> Each variable falls back to the value the caller already exported, so a module
 >> override never blanks the user's own; opencode treats an empty one as unset.
 >> Leading assignments keep `opencode` as the program a policy's command rules see.
-exe @opencodeRunCmd(prompt, dir, model, agent, variant, bypass, inlineConfig, resumeId, dataHome, stateHome, pure, doFork) = cmd {
-  XDG_DATA_HOME="${dataHome:-$XDG_DATA_HOME}" XDG_STATE_HOME="${stateHome:-$XDG_STATE_HOME}" OPENCODE_CONFIG_CONTENT="${inlineConfig:-$OPENCODE_CONFIG_CONTENT}" opencode run ${pure:+--pure} --format json ${dir:+--dir "$dir"} ${model:+-m "$model"} ${agent:+--agent "$agent"} ${variant:+--variant "$variant"} ${bypass:+--dangerously-skip-permissions} ${resumeId:+-s "$resumeId"} ${doFork:+--fork} "$prompt"
+>> modeArgs is the harness mode's flags (@mx.llm.mode.args joined with spaces),
+>> left unquoted so each is its own argument; they never hold a space.
+exe @opencodeRunCmd(prompt, dir, model, agent, variant, modeArgs, inlineConfig, resumeId, dataHome, stateHome, pure, doFork) = cmd {
+  XDG_DATA_HOME="${dataHome:-$XDG_DATA_HOME}" XDG_STATE_HOME="${stateHome:-$XDG_STATE_HOME}" OPENCODE_CONFIG_CONTENT="${inlineConfig:-$OPENCODE_CONFIG_CONTENT}" opencode run ${pure:+--pure} --format json ${dir:+--dir "$dir"} ${model:+-m "$model"} ${agent:+--agent "$agent"} ${variant:+--variant "$variant"} ${modeArgs} ${resumeId:+-s "$resumeId"} ${doFork:+--fork} "$prompt"
 }
 
 >> mlld reads only a few named environment variables, so the caller's PATH comes
@@ -388,9 +392,10 @@ exe @opencodeBinDir(opencodeBin) = [
 ]
 
 >> doFork branches resumeId (--fork) instead of appending to it. escapePrompt
->> folds the prompt onto one line. opencodeBin is last so tests can point it at a
->> stub; empty runs `opencode` from PATH.
-exe @runOpencode(prompt, dir, model, agent, variant, bypass, inlineConfig, doResume, resumeId, dataHome, stateHome, pure, escapePrompt, doFork, opencodeBin) = [
+>> folds the prompt onto one line. modeArgs is the harness mode's flags
+>> (@opencodeModeArgs). opencodeBin is last so tests can point it at a stub;
+>> empty runs `opencode` from PATH.
+exe @runOpencode(prompt, dir, model, agent, variant, modeArgs, inlineConfig, doResume, resumeId, dataHome, stateHome, pure, escapePrompt, doFork, opencodeBin) = [
   let @promptArg = @escapePrompt ? @prompt.replaceAll(/\r/, "").replaceAll(/\n+/, " ") : @prompt
   let @sessionId = @doResume || @doFork ? @resumeId : ""
   let @binDir = @opencodeBinDir(@opencodeBin)
@@ -399,8 +404,72 @@ exe @runOpencode(prompt, dir, model, agent, variant, bypass, inlineConfig, doRes
     * => ""
   ]
   => match [
-    @path => @opencodeRunCmd(@promptArg, @dir, @model, @agent, @variant, @bypass, @inlineConfig, @sessionId, @dataHome, @stateHome, @pure, @doFork) using { env: { PATH: @path } }
-    * => @opencodeRunCmd(@promptArg, @dir, @model, @agent, @variant, @bypass, @inlineConfig, @sessionId, @dataHome, @stateHome, @pure, @doFork)
+    @path => @opencodeRunCmd(@promptArg, @dir, @model, @agent, @variant, @modeArgs, @inlineConfig, @sessionId, @dataHome, @stateHome, @pure, @doFork) using { env: { PATH: @path } }
+    * => @opencodeRunCmd(@promptArg, @dir, @model, @agent, @variant, @modeArgs, @inlineConfig, @sessionId, @dataHome, @stateHome, @pure, @doFork)
+  ]
+]
+
+>> ── Harness mode (D330) ──
+>>
+>> mlld resolves the call's `approve`, `sandbox` and `brief` from config
+>> `llm.harness`, the definition's `using { harness }` and the policy's
+>> `* { harness }`, then calls `@harness.configure` with the plan before
+>> anything starts. A level `capabilities` does not list refuses the call.
+>> Measured (an opencode dev build, its source and `opencode run --help`):
+>>   approve "none"     no flag: `opencode run` rejects every permission ask
+>>                      unless --dangerously-skip-permissions is given
+>>   approve "any"      --dangerously-skip-permissions (a `run`-only flag)
+>>   approve "governor" not listed: opencode has no approval reviewer
+>>   approve "mlld"     not listed: it refuses until D317
+>>   sandbox            not listed: opencode has no sandbox of its own, so a
+>>                      set `sandbox` refuses
+>>   brief              put before the prompt, after config.system
+>> Unset passes no flag (as "none" does, since `run` already rejects asks).
+>> `fs.protect` and `fs.hide` are not passed to opencode yet, so they are
+>> reported as not honoured (mlld's box still enforces them).
+pure @configureHarness(plan) = [
+  let @approveArgs = match [
+    @plan.approve == "any" => (["--dangerously-skip-permissions"])
+    * => ([])
+  ]
+  let @fs = @plan.fs ? @plan.fs : {}
+  let @protects = @fs.protect ? @fs.protect.length() > 0 : false
+  let @hides = @fs.hide ? @fs.hide.length() > 0 : false
+  => {
+    args: @approveArgs,
+    settings: { brief: @plan.brief ? @describe(@plan) : "" },
+    env: {},
+    honored: { approve: true, brief: true, "fs.protect": !@protects, "fs.hide": !@hides }
+  }
+]
+
+const @harness = {
+  configure: @configureHarness,
+  capabilities: { approve: ["none", "any"], sandbox: [], brief: true }
+}
+
+>> js because mlld has no throw; a thrown error is what lets callers catch it with `try`.
+exe @opencodeModeError(message) = js {
+  throw new Error(`opencode: ${message}`);
+}
+
+>> The mode's flags as one space-separated string for @runOpencode.
+exe @opencodeModeArgs(mode) = [
+  let @args = @mode && @mode.args ? @mode.args : []
+  => @args.join(" ")
+]
+
+>> config.system, then the brief when the mode gives one.
+exe @opencodeSystem(system, mode) = [
+  let @own = @system.isString() ? @system : ""
+  let @settings = @mode && @mode.settings ? @mode.settings : {}
+  let @brief = @settings.brief.isString() ? @settings.brief : ""
+  => match [
+    @own && @brief => `${@own}
+
+${@brief}`
+    @brief => @brief
+    * => @own
   ]
 ]
 
@@ -413,7 +482,10 @@ exe @runOpencode(prompt, dir, model, agent, variant, bypass, inlineConfig, doRes
 >>                    on PATH (a test stub); its folder goes first on the call's PATH
 >> config.agent     - opencode agent name (--agent)
 >> config.variant   - reasoning variant: "minimal" | "high" | "max" (--variant)
->> config.bypass    - boolean, passes --dangerously-skip-permissions
+>> config.bypass    - boolean, a request for approve "any": refuses before
+>>                    opencode starts unless the harness mode's approve is
+>>                    "any", which already passes --dangerously-skip-permissions.
+>>                    It adds no flag (#dec-fjncnom2 B).
 >> config.pure      - boolean, passes --pure to skip external plugins
 >> config.system    - prepended to the prompt (opencode has no per-call system flag)
 >> config.stream    - JSONL streaming via stream adapter
@@ -442,13 +514,18 @@ exe @runOpencode(prompt, dir, model, agent, variant, bypass, inlineConfig, doRes
 >> - A runtime resume carrying fork (a continue of a recorded conversation) never
 >>   resumes in place: it passes `-s <id> --fork` and returns the sessionID on
 >>   opencode's output events, so the runtime records the branch this call wrote.
-llm @opencode(prompt, config) using { harness: { write: [".", "~/.local/share/opencode", "~/.config/opencode", "~/.cache/opencode", "~/.local/state/opencode"], net: "open" } } with { stream: @config.stream, stream_format: @opencodeStreamFormat } = [
+llm @opencode(prompt, config) using { harness: { fs: { write: [".", "~/.local/share/opencode", "~/.config/opencode", "~/.cache/opencode", "~/.local/state/opencode"] }, net: "open" } } with { stream: @config.stream, stream_format: @opencodeStreamFormat } = [
   let @cfg = @config ? @config : {}
+  >> The harness mode mlld resolved for this call. config.bypass asks for
+  >> approve "any" and refuses above the mode before opencode starts.
+  let @mode = @mx.llm && @mx.llm.mode ? @mx.llm.mode : {}
+  let @why = @modeRefusal(@mode, { approve: @cfg.bypass ? "any" : null })
+  if @why [ => @opencodeModeError(@why) ]
   let @dir = @cfg.dir ? @cfg.dir : @root
   let @model = @cfg.model ? @cfg.model : "openrouter/z-ai/glm-5.1"
   let @requestedAgent = @cfg.agent ? @cfg.agent : ""
   let @variant = @cfg.variant ? @cfg.variant : ""
-  let @bypass = @cfg.bypass ? "1" : ""
+  let @modeArgs = @opencodeModeArgs(@mode)
   >> Any engagement with the tool system locks the surface down: when the runtime
   >> set @mx.llm.hasTools (a `tools` key was passed, including an empty `tools: []`)
   >> we always emit the deny-by-default permission block, so OpenCode's native
@@ -466,7 +543,8 @@ llm @opencode(prompt, config) using { harness: { write: [".", "~/.local/share/op
     @inlineConfig && @hasToolBridge => @opencodeToolAgentName(@requestedAgent)
     * => @requestedAgent
   ]
-  let @finalPrompt = @cfg.system.isString() && @cfg.system != "" ? @prependOpencodeSystem(@prompt, @cfg.system) : @prompt
+  let @system = @opencodeSystem(@cfg.system, @mode)
+  let @finalPrompt = @system != "" ? @prependOpencodeSystem(@prompt, @system) : @prompt
   let @resume = @opencodeResume(@cfg)
   let @doResume = @resume.continue && @resume.sessionId ? "1" : ""
   let @resumeId = @resume.sessionId ? @resume.sessionId : ""
@@ -475,7 +553,7 @@ llm @opencode(prompt, config) using { harness: { write: [".", "~/.local/share/op
   let @stateHome = @cfg.stateHome ? @cfg.stateHome : ""
   let @pure = @cfg.pure ? "1" : ""
   let @escapePrompt = @hasToolBridge ? "" : "1"
-  let @raw = @runOpencode(@finalPrompt, @dir, @model, @agent, @variant, @bypass, @inlineConfig, @doResume, @resumeId, @dataHome, @stateHome, @pure, @escapePrompt, @doFork, @cfg.opencodeBin ?? "")
+  let @raw = @runOpencode(@finalPrompt, @dir, @model, @agent, @variant, @modeArgs, @inlineConfig, @doResume, @resumeId, @dataHome, @stateHome, @pure, @escapePrompt, @doFork, @cfg.opencodeBin ?? "")
   let @parsed = @parseOpencodeJsonl(@raw)
   let @sessionId = @normalizeOpencodeSessionId(@parsed.sessionId ?? @resume.sessionId ?? null)
   let @value = match [
@@ -820,4 +898,4 @@ exe @conversationEmit(events, at) = node {
 
 const @conversation = { provider: "opencode", locate: @conversationLocate, ingest: @conversationIngest, emit: @conversationEmit }
 
-export { @opencode, @opencodeStreamFormat, @opencodeToolAgentName, @opencodePermissionRules, @conversation, @parseOpencodeJsonl, @prependOpencodeSystem, @normalizeOpencodeSessionId, @runOpencode }
+export { @opencode, @opencodeStreamFormat, @opencodeToolAgentName, @opencodePermissionRules, @conversation, @parseOpencodeJsonl, @prependOpencodeSystem, @normalizeOpencodeSessionId, @runOpencode, @harness }
