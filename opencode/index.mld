@@ -355,6 +355,17 @@ exe @opencodeInlineConfig(configPath, allowedTools, requestedAgent, hasToolSurfa
   return JSON.stringify(base);
 }
 
+>> The tool config with a key route's provider options merged in. The tool
+>> config replaces OPENCODE_CONFIG_CONTENT, so without this a call with
+>> tools would lose the route. Empty tool config stays empty: the variable
+>> configure set already holds the providers.
+exe @opencodeWithProviders(toolConfig, providerConfig) = js {
+  if (!toolConfig || !providerConfig || typeof providerConfig !== 'object') return toolConfig || "";
+  const base = JSON.parse(toolConfig);
+  base.provider = Object.assign({}, base.provider || {}, providerConfig.provider || {});
+  return JSON.stringify(base);
+}
+
 >> ── opencode run ──
 >>
 >> Each variable falls back to the value the caller already exported, so a module
@@ -441,9 +452,28 @@ exe @runOpencode(prompt, dir, model, agent, variant, modeArgs, inlineConfig, doR
 >> it would sit at <home>/.config/opencode/opencode.jsonc, outside the files
 >> mlld keeps a boxed harness from writing in its home.
 >> config.dataHome and config.stateHome still win for their folder. A fact
->> that is null sets nothing. `honored.net` is false: whether every request
->> opencode makes respects mlld's proxy is not measured, so a box with a
->> host list refuses an opencode call before it starts.
+>> that is null sets nothing.
+>>
+>> Network (https://opgate.dev/bzedkl8f A). opencode keeps to the proxy
+>> variables, but every TLS handshake it makes carries an encrypted
+>> ClientHello extension (Bun's), which mlld's proxy refuses. A key route
+>> avoids TLS in the box altogether: opencode sends plain HTTP to the route's
+>> address and the proxy makes the TLS connection itself. So `honored.net`
+>> is true only when plan.net.routes holds a route to a provider opencode
+>> knows (api.anthropic.com is `anthropic`, api.openai.com is `openai`), and
+>> otherwise `why.net` names the key route as the fix. Each such route
+>> becomes that provider's options in OPENCODE_CONFIG_CONTENT, written with
+>> opencode's {env:NAME} references so they are read when opencode starts
+>> (mlld picks the proxy's port after configure returns):
+>>   baseURL "{env:<baseUrl>}/v1" (the AI SDK posts to <baseURL>/messages,
+>>           /responses, …, and both providers' default base ends in /v1)
+>>   apiKey  "{env:<as>}", the stand-in
+>> settings.provider_config carries the same object, which @opencode merges
+>> into the config it builds for tools, since that config replaces the
+>> variable. When the network is proxied, the switches that turn off
+>> traffic a host list has no use for are set: OPENCODE_DISABLE_MODELS_FETCH,
+>> OPENCODE_DISABLE_DEFAULT_PLUGINS, OPENCODE_DISABLE_AUTOUPDATE,
+>> OPENCODE_DISABLE_LSP_DOWNLOAD and OPENCODE_DISABLE_SHARE.
 pure @configureHarness(plan) = [
   let @approveArgs = match [
     @plan.approve == "any" => (["--dangerously-skip-permissions"])
@@ -454,11 +484,23 @@ pure @configureHarness(plan) = [
   let @hides = @fs.hide ? @fs.hide.length() > 0 : false
   let @homeEnv = @fs.home ? { XDG_DATA_HOME: `${@fs.home}/.local/share`, XDG_STATE_HOME: `${@fs.home}/.local/state`, XDG_CACHE_HOME: `${@fs.home}/.cache` } : {}
   let @tmpEnv = @fs.tmp ? { TMPDIR: @fs.tmp } : {}
+  let @net = @plan.net ? @plan.net : {}
+  let @routes = @net.routes ? @net.routes : []
+  let @anthropic = for @r in @routes if @r.host == "api.anthropic.com" => { anthropic: { options: { baseURL: `{env:${@r.baseUrl}}/v1`, apiKey: `{env:${@r.as}}` } } }
+  let @openai = for @r in @routes if @r.host == "api.openai.com" => { openai: { options: { baseURL: `{env:${@r.baseUrl}}/v1`, apiKey: `{env:${@r.as}}` } } }
+  let @anthropicProvider = @anthropic.length() > 0 ? @anthropic[0] : {}
+  let @openaiProvider = @openai.length() > 0 ? @openai[0] : {}
+  let @providers = { ...@anthropicProvider, ...@openaiProvider }
+  let @routed = @anthropic.length() > 0 || @openai.length() > 0
+  let @providerConfig = @routed ? { provider: @providers } : null
+  let @routeEnv = @routed ? { OPENCODE_CONFIG_CONTENT: `${@providerConfig}` } : {}
+  let @quietEnv = @net.proxied ? { OPENCODE_DISABLE_MODELS_FETCH: "1", OPENCODE_DISABLE_DEFAULT_PLUGINS: "1", OPENCODE_DISABLE_AUTOUPDATE: "1", OPENCODE_DISABLE_LSP_DOWNLOAD: "1", OPENCODE_DISABLE_SHARE: "1" } : {}
   => {
     args: @approveArgs,
-    settings: { brief: @plan.brief ? @describe(@plan) : "" },
-    env: { ...@homeEnv, ...@tmpEnv },
-    honored: { approve: true, brief: true, net: false, "fs.protect": !@protects, "fs.hide": !@hides }
+    settings: { brief: @plan.brief ? @describe(@plan) : "", provider_config: @providerConfig },
+    env: { ...@homeEnv, ...@tmpEnv, ...@quietEnv, ...@routeEnv },
+    honored: { approve: true, brief: true, net: @routed, "fs.protect": !@protects, "fs.hide": !@hides },
+    why: { net: @routed ? "" : "opencode's TLS handshakes carry an encrypted ClientHello, which mlld's egress proxy refuses, so under a host list opencode reaches its provider only through a key route: give the provider's secret a `base_url` (see `auth`) for api.anthropic.com or api.openai.com and pass it to the call with `using secret:` (or `mlld box --secret`)" }
   }
 ]
 
@@ -554,10 +596,12 @@ llm @opencode(prompt, config) using { harness: { fs: { write: [".", "~/.local/sh
   >> pure `{ '*': 'deny' }` surface in that case.
   let @hasToolBridge = @mx.llm && @mx.llm.hasTools
   let @mcpTimeoutMs = @cfg.mcpTimeoutMs.isDefined() ? @cfg.mcpTimeoutMs : null
-  let @inlineConfig = match [
+  let @toolConfig = match [
     @hasToolBridge => @opencodeInlineConfig(@mx.llm.config ?? "", @mx.llm.allowed ?? "", @requestedAgent, true, @mcpTimeoutMs)
     * => ""
   ]
+  let @modeSettings = @mode.settings ? @mode.settings : {}
+  let @inlineConfig = @opencodeWithProviders(@toolConfig, @modeSettings.provider_config ?? null)
   let @agent = match [
     @inlineConfig && @hasToolBridge => @opencodeToolAgentName(@requestedAgent)
     * => @requestedAgent

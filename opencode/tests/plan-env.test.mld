@@ -1,6 +1,8 @@
->> @harness.configure maps the plan's box facts (fs.home, fs.tmp) to
+>> @harness.configure maps the plan's box facts (fs.home, fs.tmp, net) to
 >> opencode's own variables, the XDG base folders laid out under the home
->> (https://opgate.dev/ltv0jgej D). No opencode runs.
+>> and, under a host list, a key route's provider options
+>> (https://opgate.dev/ltv0jgej D, https://opgate.dev/bzedkl8f A). No
+>> opencode runs.
 >> Run: mlld test opencode/tests/
 
 import { @harness } from "../index.mld"
@@ -14,8 +16,21 @@ const @test_data_home = @boxed.env.XDG_DATA_HOME == "/h/.local/share"
 const @test_state_home = @boxed.env.XDG_STATE_HOME == "/h/.local/state"
 const @test_cache_home = @boxed.env.XDG_CACHE_HOME == "/h/.cache"
 const @test_tmp_is_tmpdir = @boxed.env.TMPDIR == "/h/tmp/x"
-const @test_only_its_own_variables = @names(@boxed.env) == "TMPDIR|XDG_CACHE_HOME|XDG_DATA_HOME|XDG_STATE_HOME"
-const @test_net_not_honoured = @boxed.honored.net == false
+const @test_only_its_own_variables = @names(@boxed.env) == "OPENCODE_DISABLE_AUTOUPDATE|OPENCODE_DISABLE_DEFAULT_PLUGINS|OPENCODE_DISABLE_LSP_DOWNLOAD|OPENCODE_DISABLE_MODELS_FETCH|OPENCODE_DISABLE_SHARE|TMPDIR|XDG_CACHE_HOME|XDG_DATA_HOME|XDG_STATE_HOME"
+const @test_no_route_net_not_honoured = @boxed.honored.net == false
+const @test_no_route_why_names_the_key_route = @boxed.why.net.includes("key route") && @boxed.why.net.includes("base_url")
+
+const @routed = @harness.configure({ fs: { home: null, tmp: null }, net: { proxied: true, hosts: ["api.anthropic.com:443"], keyRoute: true, routes: [{ secret: "claude", host: "api.anthropic.com", as: "ANTHROPIC_API_KEY", baseUrl: "ANTHROPIC_BASE_URL" }] } })
+const @routedConfig = @routed.env.OPENCODE_CONFIG_CONTENT | @parse
+const @test_route_net_honoured = @routed.honored.net == true
+const @test_route_base_url_reads_the_variable = @routedConfig.provider.anthropic.options.baseURL == "{env:ANTHROPIC_BASE_URL}/v1"
+const @test_route_api_key_is_the_stand_in = @routedConfig.provider.anthropic.options.apiKey == "{env:ANTHROPIC_API_KEY}"
+const @test_route_in_settings = @routed.settings.provider_config.provider.anthropic.options.baseURL == "{env:ANTHROPIC_BASE_URL}/v1"
+const @test_route_why_empty = @routed.why.net == ""
+
+const @otherHost = @harness.configure({ fs: { home: null, tmp: null }, net: { proxied: true, hosts: ["api.example.com:443"], keyRoute: true, routes: [{ secret: "x", host: "api.example.com", as: "X_KEY", baseUrl: "X_BASE" }] } })
+const @test_unknown_provider_route_not_honoured = @otherHost.honored.net == false && !@otherHost.env.OPENCODE_CONFIG_CONTENT
 
 const @bare = @harness.configure({ fs: { home: null, tmp: null }, net: { proxied: false, hosts: [], keyRoute: false } })
 const @test_null_facts_set_nothing = @names(@bare.env) == ""
+const @test_open_network_honours_nothing_extra = @bare.honored.net == false
