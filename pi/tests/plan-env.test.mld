@@ -1,5 +1,5 @@
->> @harness.configure maps the plan's box facts (fs.home, fs.tmp) to pi's own
->> variables (https://opgate.dev/ltv0jgej D). No pi runs.
+>> @harness.configure maps the plan's box facts (fs.home, fs.tmp, net) to
+>> pi's own variables (https://opgate.dev/ltv0jgej D). No pi runs.
 >> Run: mlld test pi/tests/
 
 import { @harness } from "../index.mld"
@@ -10,8 +10,9 @@ exe @names(env) = js { return Object.keys(env || {}).sort().join("|"); }
 const @boxed = @harness.configure({ fs: { home: "/h", tmp: "/h/tmp/x" }, net: { proxied: true, hosts: ["api.anthropic.com:443"], keyRoute: false } })
 const @test_home_is_agent_dir = @boxed.env.PI_CODING_AGENT_DIR == "/h"
 const @test_tmp_is_tmpdir = @boxed.env.TMPDIR == "/h/tmp/x"
-const @test_only_its_own_variables = @names(@boxed.env) == "PI_CODING_AGENT_DIR|TMPDIR"
-const @test_net_not_honoured = @boxed.honored.net == false
+const @test_only_its_own_variables = @names(@boxed.env) == "PI_CODING_AGENT_DIR|PI_OFFLINE|TMPDIR"
+const @test_proxied_is_offline = @boxed.env.PI_OFFLINE == "1"
+const @test_net_honoured = @boxed.honored.net == true
 
 const @bare = @harness.configure({ fs: { home: null, tmp: null }, net: { proxied: false, hosts: [], keyRoute: false } })
 const @test_null_facts_set_nothing = @names(@bare.env) == ""
