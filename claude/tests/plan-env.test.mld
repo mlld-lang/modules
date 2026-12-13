@@ -1,0 +1,21 @@
+>> @harness.configure maps the plan's box facts (fs.home, fs.tmp, net) to
+>> claude's own variables (https://opgate.dev/ltv0jgej D). No claude runs.
+>> Run: mlld test claude/tests/
+
+import { @harness } from "../index.mld"
+
+>> The environment's variable names, sorted and joined with |.
+exe @names(env) = js { return Object.keys(env || {}).sort().join("|"); }
+
+const @boxed = @harness.configure({ fs: { home: "/h", tmp: "/h/tmp/x" }, net: { proxied: true, hosts: ["api.anthropic.com:443"], keyRoute: false } })
+const @test_home_is_claude_config_dir = @boxed.env.CLAUDE_CONFIG_DIR == "/h"
+const @test_tmp_is_claude_code_tmpdir = @boxed.env.CLAUDE_CODE_TMPDIR == "/h/tmp/x"
+const @test_tmp_is_tmpdir = @boxed.env.TMPDIR == "/h/tmp/x"
+const @test_proxied_turns_off_nonessential_traffic = @boxed.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC == "1"
+const @test_net_honoured = @boxed.honored.net == true
+
+const @bare = @harness.configure({ fs: { home: null, tmp: null }, net: { proxied: false, hosts: [], keyRoute: false } })
+const @test_null_facts_set_nothing = @names(@bare.env) == ""
+
+const @noFacts = @harness.configure({})
+const @test_no_facts_set_nothing = @names(@noFacts.env) == ""

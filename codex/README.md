@@ -101,6 +101,8 @@ A harness profile or a policy can set codex's own mode: `approve`, `sandbox` and
 - **Tools.** Codex's on-request approval auto-cancels MCP tool calls in non-interactive `exec` ("user cancelled MCP tool call"). `approve: "none"` passes `approval_policy="never"`, which may run them. If it does not, `config.tools` needs `approve: "any"` from a `.priv.sss` file. Whether `approval_policy="never"` runs MCP calls under `codex exec` is unverified.
 - The brief does not go to codex's auto reviewer (`[auto_review].policy`), since whether `-c` reaches that key is unverified. A profile's `fs.protect` and `fs.hide` rules are not passed to codex yet: mlld's box enforces them, and the trace reports them as not honoured.
 
+**Box facts.** mlld also gives the adapter the box's facts, and `@codex` turns them into codex's own variables (mlld itself names none): a profile's `home` becomes `CODEX_HOME` (codex's config, login and sessions), and the scratch folder mlld makes in it for the call becomes `TMPDIR`. A fact that is not there sets nothing; `@codex`'s own profile has no `home`, so codex uses `~/.codex` as before. `@codex` does not honour `net`: whether all of codex's traffic respects mlld's proxy is not measured, so a box whose network is a host list refuses a codex call before it starts.
+
 ### Session tracking and resume
 
 `@codex` returns a hidden `_mlld` envelope (`{ sessionId, provider: "codex" }`) that the interpreter harvests. Two things fall out:

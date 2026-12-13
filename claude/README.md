@@ -49,6 +49,18 @@ A set mode flag takes precedence over your claude settings for that setting. The
 
 Not checked against a running claude: that `sandbox.failIfUnavailable` is honoured, and that claude's own sandbox starts inside mlld's box.
 
+### Box facts
+
+mlld also gives the adapter the box's facts, and `@claude` turns them into claude's own variables (mlld itself names no harness's variables):
+
+| Fact | What claude is given |
+|---|---|
+| `fs.home` (a profile's `home`) | `CLAUDE_CONFIG_DIR`: claude's settings, login and conversations live there |
+| `fs.tmp` (a scratch folder mlld makes in the home for the call) | `CLAUDE_CODE_TMPDIR` and `TMPDIR` |
+| `net.proxied` (the box's network goes through mlld's proxy) | `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, so claude makes only its model calls |
+
+A fact that is not there sets nothing. `@claude`'s own profile has no `home`, so it runs with your `~/.claude` as before. Because claude's remaining traffic goes through the proxy, `@claude` honours `net`, and a box with a host list (for example only `api.anthropic.com`) may run it; other harnesses that do not honour `net` are refused there.
+
 The same policy can run other harnesses: `@mlld/codex` with `config.tools` may need `approve: "any"` from a `.priv.sss` file, if codex's `approval_policy="never"` does not run MCP tool calls under `codex exec` (unverified; see the `@mlld/codex` README).
 
 ### Isolation

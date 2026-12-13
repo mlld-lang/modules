@@ -427,6 +427,19 @@ exe @runOpencode(prompt, dir, model, agent, variant, modeArgs, inlineConfig, doR
 >> Unset passes no flag (as "none" does, since `run` already rejects asks).
 >> `fs.protect` and `fs.hide` are not passed to opencode yet, so they are
 >> reported as not honoured (mlld's box still enforces them).
+>>
+>> The plan's box facts become opencode's own variables (mlld names none).
+>> opencode has no single home variable: it keeps its config, data (login,
+>> sessions), state and cache under the XDG base folders (measured from its
+>> binary's strings; no `--help` lists them), so a home is laid out as a
+>> user's home would be:
+>>   fs.home  XDG_CONFIG_HOME=<home>/.config, XDG_DATA_HOME=<home>/.local/share,
+>>            XDG_STATE_HOME=<home>/.local/state, XDG_CACHE_HOME=<home>/.cache
+>>   fs.tmp   TMPDIR
+>> config.dataHome and config.stateHome still win for their folder. A fact
+>> that is null sets nothing. `honored.net` is false: whether every request
+>> opencode makes respects mlld's proxy is not measured, so a box with a
+>> host list refuses an opencode call before it starts.
 pure @configureHarness(plan) = [
   let @approveArgs = match [
     @plan.approve == "any" => (["--dangerously-skip-permissions"])
@@ -435,11 +448,13 @@ pure @configureHarness(plan) = [
   let @fs = @plan.fs ? @plan.fs : {}
   let @protects = @fs.protect ? @fs.protect.length() > 0 : false
   let @hides = @fs.hide ? @fs.hide.length() > 0 : false
+  let @homeEnv = @fs.home ? { XDG_CONFIG_HOME: `${@fs.home}/.config`, XDG_DATA_HOME: `${@fs.home}/.local/share`, XDG_STATE_HOME: `${@fs.home}/.local/state`, XDG_CACHE_HOME: `${@fs.home}/.cache` } : {}
+  let @tmpEnv = @fs.tmp ? { TMPDIR: @fs.tmp } : {}
   => {
     args: @approveArgs,
     settings: { brief: @plan.brief ? @describe(@plan) : "" },
-    env: {},
-    honored: { approve: true, brief: true, "fs.protect": !@protects, "fs.hide": !@hides }
+    env: { ...@homeEnv, ...@tmpEnv },
+    honored: { approve: true, brief: true, net: false, "fs.protect": !@protects, "fs.hide": !@hides }
   }
 ]
 

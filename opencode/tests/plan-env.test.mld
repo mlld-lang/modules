@@ -1,0 +1,21 @@
+>> @harness.configure maps the plan's box facts (fs.home, fs.tmp) to
+>> opencode's own variables, the XDG base folders laid out under the home
+>> (https://opgate.dev/ltv0jgej D). No opencode runs.
+>> Run: mlld test opencode/tests/
+
+import { @harness } from "../index.mld"
+
+>> The environment's variable names, sorted and joined with |.
+exe @names(env) = js { return Object.keys(env || {}).sort().join("|"); }
+
+const @boxed = @harness.configure({ fs: { home: "/h", tmp: "/h/tmp/x" }, net: { proxied: true, hosts: ["api.anthropic.com:443"], keyRoute: false } })
+const @test_config_home = @boxed.env.XDG_CONFIG_HOME == "/h/.config"
+const @test_data_home = @boxed.env.XDG_DATA_HOME == "/h/.local/share"
+const @test_state_home = @boxed.env.XDG_STATE_HOME == "/h/.local/state"
+const @test_cache_home = @boxed.env.XDG_CACHE_HOME == "/h/.cache"
+const @test_tmp_is_tmpdir = @boxed.env.TMPDIR == "/h/tmp/x"
+const @test_only_its_own_variables = @names(@boxed.env) == "TMPDIR|XDG_CACHE_HOME|XDG_CONFIG_HOME|XDG_DATA_HOME|XDG_STATE_HOME"
+const @test_net_not_honoured = @boxed.honored.net == false
+
+const @bare = @harness.configure({ fs: { home: null, tmp: null }, net: { proxied: false, hosts: [], keyRoute: false } })
+const @test_null_facts_set_nothing = @names(@bare.env) == ""

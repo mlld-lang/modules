@@ -116,6 +116,8 @@ A harness profile or a policy can set a harness's own mode: `approve`, `sandbox`
 
 So a policy that sets `approve: "none"` (or `"governor"`) refuses every `@pi` call; mlld's box still bounds what pi writes and reaches whatever the mode. pi's `-a`/`--approve` flag trusts project-local files and is not tool approval, so `@pi` never passes it for a mode. Use `tools` or `noTools` to limit what pi can run. A profile's `fs.protect` and `fs.hide` rules are not passed to pi: mlld's box enforces them, and the trace reports them as not honoured.
 
+mlld also gives the adapter the box's facts, and `@pi` turns them into pi's own variables (mlld itself names none): a profile's `home` becomes `PI_CODING_AGENT_DIR` (pi's settings, login and sessions), and the scratch folder mlld makes in it for the call becomes `TMPDIR`. A fact that is not there sets nothing; `@pi`'s own profile has no `home`, so pi uses `~/.pi/agent` as before. `@pi` does not honour `net`: whether all of pi's traffic respects mlld's proxy is not measured, so a box whose network is a host list refuses a pi call before it starts.
+
 With `@mlld/codex` under the same policy, `config.tools` may need `approve: "any"` from a `.priv.sss` file, if codex's `approval_policy="never"` does not run MCP tool calls under `codex exec` (unverified).
 
 ## Available Built-in Tools

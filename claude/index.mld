@@ -255,6 +255,14 @@ exe @runClaude(prompt, dir, model, bare, sessionId, outputFormat, nativeTools, e
 >> Unset passes no flag, and the user's claude settings decide.
 >> `fs.protect` and `fs.hide` are not passed to claude as deny rules yet, so
 >> they are reported as not honoured (mlld's box still enforces them).
+>>
+>> The plan's box facts become claude's own variables (mlld names none):
+>>   fs.home      CLAUDE_CONFIG_DIR (claude's settings, login and sessions)
+>>   fs.tmp       CLAUDE_CODE_TMPDIR and TMPDIR
+>>   net.proxied  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1, so claude makes
+>>                only its model calls, which go through mlld's proxy. That is
+>>                why `honored.net` is true: a host-list box may run claude.
+>> A fact that is null sets nothing, and claude keeps its own default.
 pure @configureHarness(plan) = [
   let @approveArgs = match [
     @plan.approve == "none" => (["--permission-mode", "dontAsk"])
@@ -268,13 +276,17 @@ pure @configureHarness(plan) = [
     * => null
   ]
   let @fs = @plan.fs ? @plan.fs : {}
+  let @net = @plan.net ? @plan.net : {}
   let @protects = @fs.protect ? @fs.protect.length() > 0 : false
   let @hides = @fs.hide ? @fs.hide.length() > 0 : false
+  let @homeEnv = @fs.home ? { CLAUDE_CONFIG_DIR: @fs.home } : {}
+  let @tmpEnv = @fs.tmp ? { CLAUDE_CODE_TMPDIR: @fs.tmp, TMPDIR: @fs.tmp } : {}
+  let @netEnv = @net.proxied ? { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" } : {}
   => {
     args: @approveArgs,
     settings: { sandbox: @sandbox, brief: @plan.brief ? @describe(@plan) : "" },
-    env: {},
-    honored: { approve: true, sandbox: true, brief: true, "fs.protect": !@protects, "fs.hide": !@hides }
+    env: { ...@homeEnv, ...@tmpEnv, ...@netEnv },
+    honored: { approve: true, sandbox: true, brief: true, net: true, "fs.protect": !@protects, "fs.hide": !@hides }
   }
 ]
 
