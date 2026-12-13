@@ -331,20 +331,28 @@ exe @piResult(inputValue, session) = match [
 >> The plan's box facts become pi's own variables (mlld names none):
 >>   fs.home  PI_CODING_AGENT_DIR (pi's settings, login and sessions)
 >>   fs.tmp   TMPDIR
->> A fact that is null sets nothing. `honored.net` is false: whether every
->> request pi makes respects mlld's proxy is not measured, so a box with a
->> host list refuses a pi call before it starts.
+>>   net.proxied  PI_OFFLINE=1 (no version check or model catalog fetch,
+>>                which a host list has no use for)
+>> A fact that is null sets nothing.
+>>
+>> `honored.net` is true: pi 1.8.0 installs undici's proxy agent for every
+>> request and so sends them through the proxy variables mlld sets (measured
+>> with a logging proxy), and the box refuses any connection that skips
+>> them. A key route (plan.net.routes) is not used: pi's built-in providers
+>> take their address only from models.json in its agent folder, which
+>> configure cannot write, so under a host list pi uses its own key or login.
 pure @configureHarness(plan) = [
   let @fs = @plan.fs ? @plan.fs : {}
   let @protects = @fs.protect ? @fs.protect.length() > 0 : false
   let @hides = @fs.hide ? @fs.hide.length() > 0 : false
   let @homeEnv = @fs.home ? { PI_CODING_AGENT_DIR: @fs.home } : {}
   let @tmpEnv = @fs.tmp ? { TMPDIR: @fs.tmp } : {}
+  let @offlineEnv = @plan.net && @plan.net.proxied ? { PI_OFFLINE: "1" } : {}
   => {
     args: [],
     settings: { brief: @plan.brief ? @describe(@plan) : "" },
-    env: { ...@homeEnv, ...@tmpEnv },
-    honored: { approve: true, sandbox: true, brief: true, net: false, "fs.protect": !@protects, "fs.hide": !@hides }
+    env: { ...@homeEnv, ...@tmpEnv, ...@offlineEnv },
+    honored: { approve: true, sandbox: true, brief: true, net: true, "fs.protect": !@protects, "fs.hide": !@hides }
   }
 ]
 
