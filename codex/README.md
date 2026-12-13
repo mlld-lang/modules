@@ -105,7 +105,7 @@ A harness profile or a policy can set codex's own mode: `approve`, `sandbox` and
 
 **Key routes.** A secret with `base_url` routed to `api.openai.com` (see mlld's `auth` docs) and passed with `using secret:` reaches codex as a stand-in, and `@codex` points codex at the route with `-c openai_base_url="<route>/v1"`; codex's own `/v1` is needed because the route's address has no path. Name the secret's `as` after the variable codex reads its key from (`CODEX_API_KEY`). `@codex` reads the route's address in the call, with `printenv`, because mlld picks the proxy's port when the call's box starts, after `configure` has run; under a policy's command rules, `printenv` must be allowed. With `mlld box --harness @mlld/codex` mlld takes only variables from the module, so pass the flags yourself: `-c openai_base_url="$OPENAI_ROUTE/v1"` from a script the box runs.
 
-**macOS certificates.** In a box, codex cannot reach the macOS trust service it checks certificates with, and every TLS connection fails with `invalid peer certificate: UnknownIssuer`. Set `SSL_CERT_FILE=/etc/ssl/cert.pem` before running mlld; a key route needs no certificate in the box, since the proxy makes the TLS connection.
+**macOS certificates.** A box on macOS does not let codex reach the system's trust service, so mlld points codex at the system certificate bundle (`SSL_CERT_FILE=/etc/ssl/cert.pem`). A `SSL_CERT_FILE` you set yourself, such as a company CA bundle, is kept.
 
 ### Session tracking and resume
 
