@@ -1,0 +1,17 @@
+>> @harness.configure maps the plan's box facts (fs.home, fs.tmp) to codex's
+>> own variables (https://opgate.dev/ltv0jgej D). No codex runs.
+>> Run: mlld test codex/tests/
+
+import { @harness } from "../index.mld"
+
+>> The environment's variable names, sorted and joined with |.
+exe @names(env) = js { return Object.keys(env || {}).sort().join("|"); }
+
+const @boxed = @harness.configure({ fs: { home: "/h", tmp: "/h/tmp/x" }, net: { proxied: true, hosts: ["api.openai.com:443"], keyRoute: false } })
+const @test_home_is_codex_home = @boxed.env.CODEX_HOME == "/h"
+const @test_tmp_is_tmpdir = @boxed.env.TMPDIR == "/h/tmp/x"
+const @test_only_its_own_variables = @names(@boxed.env) == "CODEX_HOME|TMPDIR"
+const @test_net_not_honoured = @boxed.honored.net == false
+
+const @bare = @harness.configure({ fs: { home: null, tmp: null }, net: { proxied: false, hosts: [], keyRoute: false } })
+const @test_null_facts_set_nothing = @names(@bare.env) == ""

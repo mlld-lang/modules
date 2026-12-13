@@ -298,6 +298,13 @@ exe @runCodex(prompt, dir, model, sandbox, search, modeArgs, mcp, doResume, resu
 >> own default, -s workspace-write, or config.sandbox.
 >> `fs.protect` and `fs.hide` are not passed to codex yet, so they are reported
 >> as not honoured (mlld's box still enforces them).
+>>
+>> The plan's box facts become codex's own variables (mlld names none):
+>>   fs.home  CODEX_HOME (codex's config, login and sessions)
+>>   fs.tmp   TMPDIR
+>> A fact that is null sets nothing. `honored.net` is false: whether every
+>> request codex makes respects mlld's proxy is not measured, so a box with
+>> a host list refuses a codex call before it starts.
 pure @configureHarness(plan) = [
   let @anySandboxed = @plan.approve == "any" && @plan.sandbox == "on"
   let @approveArgs = match [
@@ -315,11 +322,13 @@ pure @configureHarness(plan) = [
   let @fs = @plan.fs ? @plan.fs : {}
   let @protects = @fs.protect ? @fs.protect.length() > 0 : false
   let @hides = @fs.hide ? @fs.hide.length() > 0 : false
+  let @homeEnv = @fs.home ? { CODEX_HOME: @fs.home } : {}
+  let @tmpEnv = @fs.tmp ? { TMPDIR: @fs.tmp } : {}
   => {
     args: @approveArgs,
     settings: { sandbox_mode: @sandboxMode, brief: @plan.brief ? @describe(@plan) : "" },
-    env: {},
-    honored: { approve: true, sandbox: !@anySandboxed, brief: true, "fs.protect": !@protects, "fs.hide": !@hides }
+    env: { ...@homeEnv, ...@tmpEnv },
+    honored: { approve: true, sandbox: !@anySandboxed, brief: true, net: false, "fs.protect": !@protects, "fs.hide": !@hides }
   }
 ]
 
