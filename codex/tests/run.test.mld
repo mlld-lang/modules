@@ -39,33 +39,33 @@ exe @argv(out) = js {
 }
 
 >> codex 0.154 removed --full-auto; workspace-write is the sandbox it stood for.
-const @plain = @runCodex("hi", @workdir, "gpt-5.4", "", "", "", "", "", "", "", @argStub)
+const @plain = @runCodex("hi", @workdir, "gpt-5.4", "", "", "", "", "", "", "", @argStub, "")
 const @test_default_sandbox_line = @argv(@plain) == "exec|--json|--skip-git-repo-check|-s|workspace-write|-m|gpt-5.4|-"
 const @test_default_no_full_auto = !@argv(@plain).includes("--full-auto")
 
-const @readOnly = @runCodex("hi", @workdir, "gpt-5.4", "read-only", "", "", "", "", "", "", @argStub)
+const @readOnly = @runCodex("hi", @workdir, "gpt-5.4", "read-only", "", "", "", "", "", "", @argStub, "")
 const @test_read_only_line = @argv(@readOnly) == "exec|--json|--skip-git-repo-check|-s|read-only|-m|gpt-5.4|-"
 
 >> modeArgs (the harness mode's flags) holding the bypass flag drops -s.
 const @bypassFlag = "--dangerously-bypass-approvals-and-sandbox"
-const @bypassed = @runCodex("hi", @workdir, "gpt-5.4", "", "", @bypassFlag, "", "", "", "", @argStub)
+const @bypassed = @runCodex("hi", @workdir, "gpt-5.4", "", "", @bypassFlag, "", "", "", "", @argStub, "")
 const @test_bypass_line = @argv(@bypassed) == "exec|--json|--skip-git-repo-check|--dangerously-bypass-approvals-and-sandbox|-m|gpt-5.4|-"
 
 >> Other mode flags are each their own argument, beside the sandbox.
-const @governed = @runCodex("hi", @workdir, "gpt-5.4", "", "", "-c approval_policy=\"on-request\" -c approvals_reviewer=\"auto_review\"", "", "", "", "", @argStub)
+const @governed = @runCodex("hi", @workdir, "gpt-5.4", "", "", "-c approval_policy=\"on-request\" -c approvals_reviewer=\"auto_review\"", "", "", "", "", @argStub, "")
 const @test_mode_args_split = @argv(@governed) == "exec|--json|--skip-git-repo-check|-s|workspace-write|-c|approval_policy=\"on-request\"|-c|approvals_reviewer=\"auto_review\"|-m|gpt-5.4|-"
 
 >> codex refuses a sandbox flag after the resume and fork subcommands.
-const @resumedDirect = @runCodex("hi", @workdir, "gpt-5.4", "", "", "", "", "1", @sid, "", @argStub)
+const @resumedDirect = @runCodex("hi", @workdir, "gpt-5.4", "", "", "", "", "1", @sid, "", @argStub, "")
 const @test_resume_sandbox_before_subcommand = @argv(@resumedDirect) == `exec|-s|workspace-write|resume|${@sid}|--json|--skip-git-repo-check|-m|gpt-5.4|-`
 
-const @resumedBypass = @runCodex("hi", @workdir, "gpt-5.4", "", "", @bypassFlag, "", "1", @sid, "", @argStub)
+const @resumedBypass = @runCodex("hi", @workdir, "gpt-5.4", "", "", @bypassFlag, "", "1", @sid, "", @argStub, "")
 const @test_resume_bypass_before_subcommand = @argv(@resumedBypass) == `exec|--dangerously-bypass-approvals-and-sandbox|resume|${@sid}|--json|--skip-git-repo-check|-m|gpt-5.4|-`
 
-const @forkedDirect = @runCodex("hi", @workdir, "gpt-5.4", "", "", "", "", "1", @sid, "1", @argStub)
+const @forkedDirect = @runCodex("hi", @workdir, "gpt-5.4", "", "", "", "", "1", @sid, "1", @argStub, "")
 const @test_fork_sandbox_before_subcommand = @argv(@forkedDirect) == `exec|-s|workspace-write|fork|${@sid}|--json|--skip-git-repo-check|-m|gpt-5.4|-`
 
-const @searched = @runCodex("hi", @workdir, "", "", "1", "", "", "", "", "", @argStub)
+const @searched = @runCodex("hi", @workdir, "", "", "1", "", "", "", "", "", @argStub, "")
 const @test_search_without_model_line = @argv(@searched) == "exec|--json|--skip-git-repo-check|-s|workspace-write|--search|-"
 
 >> ── MCP servers: one -c argument carries all of them ──
@@ -77,10 +77,10 @@ const @mcpTwoExpected = <@root/codex/tests/fixtures/run/mcp-two.expected>
 const @test_mcp_two_servers_one_table = @mcpTwo == @mcpTwoExpected
 const @test_mcp_missing_file_is_empty = @codexMcpConfigArg(`${@root}/codex/tests/fixtures/run/absent.json`) == ""
 
-const @mcpBypassed = @runCodex("hi", @workdir, "gpt-5.4", "", "", @bypassFlag, @mcpTwo, "", "", "", @argStub)
+const @mcpBypassed = @runCodex("hi", @workdir, "gpt-5.4", "", "", @bypassFlag, @mcpTwo, "", "", "", @argStub, "")
 const @test_mcp_single_argument = @argv(@mcpBypassed) == `exec|--json|--skip-git-repo-check|--dangerously-bypass-approvals-and-sandbox|-m|gpt-5.4|-c|${@mcpTwoExpected}|-`
 
-const @mcpForked = @runCodex("hi", @workdir, "gpt-5.4", "", "", "", @mcpTwo, "1", @sid, "1", @argStub)
+const @mcpForked = @runCodex("hi", @workdir, "gpt-5.4", "", "", "", @mcpTwo, "1", @sid, "1", @argStub, "")
 const @test_mcp_fork_line = @argv(@mcpForked) == `exec|-s|workspace-write|fork|${@sid}|--json|--skip-git-repo-check|-m|gpt-5.4|-c|${@mcpTwoExpected}|-`
 
 >> Through @codex: a tools collection makes the runtime's bridge config, which
@@ -104,3 +104,8 @@ const @test_full_access_request_refused_without_mode = !@fullAccessAsked.ok && @
 const @readOnlyAsked = @codex("hi", { codexBin: @argStub, sandbox: "read-only" })
 const @test_read_only_request_runs = @argv(@readOnlyAsked) == "exec|--json|--skip-git-repo-check|-s|read-only|-m|gpt-5.4|-"
 const @test_unset_mode_passes_no_mode_flag = @argv(@codex("hi", { codexBin: @argStub })) == "exec|--json|--skip-git-repo-check|-s|workspace-write|-m|gpt-5.4|-"
+
+>> A key route's address becomes codex's openai_base_url, with codex's /v1
+>> after it.
+const @routedLine = @runCodex("hi", @workdir, "gpt-5.4", "", "", "", "", "", "", "", @argStub, "http://127.0.0.1:9/openai")
+const @test_route_becomes_openai_base_url = @argv(@routedLine) == "exec|--json|--skip-git-repo-check|-s|workspace-write|-c|openai_base_url=\"http://127.0.0.1:9/openai/v1\"|-m|gpt-5.4|-"

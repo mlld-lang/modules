@@ -213,17 +213,24 @@ exe @codexMcpConfigArg(configPath) = node {
 >> --dangerously-bypass-approvals-and-sandbox, sandbox is empty.
 >> The program is written literally because mlld refuses a command whose program
 >> comes from a variable.
-exe @codexExecCmd(prompt, dir, model, sandbox, modeArgs, search, mcp) = cmd:@dir {
-  codex exec --json --skip-git-repo-check ${sandbox:+-s "$sandbox"} ${modeArgs} ${model:+-m "$model"} ${search:+--search} ${mcp:+-c "$mcp"} -
+>> baseUrl is a key route's address, or empty; codex's API lives under /v1
+>> of it.
+exe @codexExecCmd(prompt, dir, model, sandbox, modeArgs, search, mcp, baseUrl) = cmd:@dir {
+  codex exec --json --skip-git-repo-check ${sandbox:+-s "$sandbox"} ${modeArgs} ${baseUrl:+-c "openai_base_url=\"$baseUrl/v1\""} ${model:+-m "$model"} ${search:+--search} ${mcp:+-c "$mcp"} -
 } with { stdin: @prompt }
 
-exe @codexContinueCmd(prompt, dir, model, sandbox, modeArgs, mcp, sub, resumeId) = cmd:@dir {
-  codex exec ${sandbox:+-s "$sandbox"} ${modeArgs} "$sub" "$resumeId" --json --skip-git-repo-check ${model:+-m "$model"} ${mcp:+-c "$mcp"} -
+exe @codexContinueCmd(prompt, dir, model, sandbox, modeArgs, mcp, sub, resumeId, baseUrl) = cmd:@dir {
+  codex exec ${sandbox:+-s "$sandbox"} ${modeArgs} ${baseUrl:+-c "openai_base_url=\"$baseUrl/v1\""} "$sub" "$resumeId" --json --skip-git-repo-check ${model:+-m "$model"} ${mcp:+-c "$mcp"} -
 } with { stdin: @prompt }
 
 >> mlld reads only a few named environment variables, so the caller's PATH comes
 >> from the shell.
 exe @shellPath() = cmd { printf '%s' "$PATH" }
+
+>> The value of the variable `name` in the call's environment. A key route's
+>> address is read this way, inside the call, because mlld picks the proxy's
+>> port when the call's box starts, after configure has returned.
+exe @envValue(name) = cmd { printenv "$name" }
 
 >> js because mlld has no throw; a thrown error is what lets callers catch it with `try`.
 exe @codexBinError(message) = js {
@@ -248,11 +255,12 @@ exe @codexBinDir(codexBin) = [
 ]
 
 >> doFork branches resumeId (`codex exec fork`) instead of appending to it.
+>> baseUrl is a key route's address (without codex's /v1), or empty.
 >> mcp is the @codexMcpConfigArg string. modeArgs is the harness mode's flags
 >> (@codexModeArgs). sandbox empty means workspace-write, unless modeArgs holds
 >> the bypass flag, which turns codex's sandbox off itself. codexBin is last so
 >> tests can point it at a stub; empty runs `codex` from PATH.
-exe @runCodex(prompt, dir, model, sandbox, search, modeArgs, mcp, doResume, resumeId, doFork, codexBin) = [
+exe @runCodex(prompt, dir, model, sandbox, search, modeArgs, mcp, doResume, resumeId, doFork, codexBin, baseUrl) = [
   let @bypassing = @modeArgs.includes("--dangerously-bypass-approvals-and-sandbox")
   let @sandboxArg = match [
     @sandbox => @sandbox
@@ -270,10 +278,10 @@ exe @runCodex(prompt, dir, model, sandbox, search, modeArgs, mcp, doResume, resu
     * => ""
   ]
   => match [
-    @path && @sub => @codexContinueCmd(@prompt, @dir, @model, @sandboxArg, @modeArgs, @mcp, @sub, @resumeId) using { env: { PATH: @path } }
-    @sub => @codexContinueCmd(@prompt, @dir, @model, @sandboxArg, @modeArgs, @mcp, @sub, @resumeId)
-    @path => @codexExecCmd(@prompt, @dir, @model, @sandboxArg, @modeArgs, @search, @mcp) using { env: { PATH: @path } }
-    * => @codexExecCmd(@prompt, @dir, @model, @sandboxArg, @modeArgs, @search, @mcp)
+    @path && @sub => @codexContinueCmd(@prompt, @dir, @model, @sandboxArg, @modeArgs, @mcp, @sub, @resumeId, @baseUrl) using { env: { PATH: @path } }
+    @sub => @codexContinueCmd(@prompt, @dir, @model, @sandboxArg, @modeArgs, @mcp, @sub, @resumeId, @baseUrl)
+    @path => @codexExecCmd(@prompt, @dir, @model, @sandboxArg, @modeArgs, @search, @mcp, @baseUrl) using { env: { PATH: @path } }
+    * => @codexExecCmd(@prompt, @dir, @model, @sandboxArg, @modeArgs, @search, @mcp, @baseUrl)
   ]
 ]
 
@@ -302,9 +310,19 @@ exe @runCodex(prompt, dir, model, sandbox, search, modeArgs, mcp, doResume, resu
 >> The plan's box facts become codex's own variables (mlld names none):
 >>   fs.home  CODEX_HOME (codex's config, login and sessions)
 >>   fs.tmp   TMPDIR
->> A fact that is null sets nothing. `honored.net` is false: whether every
->> request codex makes respects mlld's proxy is not measured, so a box with
->> a host list refuses a codex call before it starts.
+>> A fact that is null sets nothing.
+>>
+>> `honored.net` is true: codex 0.154.0 sends every request through the
+>> proxy variables mlld sets (measured with a logging proxy), and the box
+>> refuses any connection that skips them. When the network is proxied,
+>> settings.net_args turns off the traffic a host list has no use for, each
+>> key checked against codex's config parser (a wrong type is refused by
+>> name): check_for_update_on_startup=false, analytics.enabled=false and
+>> otel.exporter="none". They are settings, not args, because `mlld box
+>> --harness` takes only the environment and refuses args; @codex adds them
+>> to its command line. A key routed to api.openai.com (plan.net.routes)
+>> becomes settings.openai_base_url_env, the variable @codex reads the
+>> route's address from when codex starts.
 pure @configureHarness(plan) = [
   let @anySandboxed = @plan.approve == "any" && @plan.sandbox == "on"
   let @approveArgs = match [
@@ -324,11 +342,16 @@ pure @configureHarness(plan) = [
   let @hides = @fs.hide ? @fs.hide.length() > 0 : false
   let @homeEnv = @fs.home ? { CODEX_HOME: @fs.home } : {}
   let @tmpEnv = @fs.tmp ? { TMPDIR: @fs.tmp } : {}
+  let @net = @plan.net ? @plan.net : {}
+  let @netArgs = @net.proxied ? (["-c", "check_for_update_on_startup=false", "-c", "analytics.enabled=false", "-c", "otel.exporter=\"none\""]) : ([])
+  let @routes = @net.routes ? @net.routes : []
+  let @openaiRoutes = for @r in @routes if @r.host == "api.openai.com" => @r.baseUrl
+  let @baseUrlEnv = @openaiRoutes.length() > 0 ? @openaiRoutes[0] : ""
   => {
     args: @approveArgs,
-    settings: { sandbox_mode: @sandboxMode, brief: @plan.brief ? @describe(@plan) : "" },
+    settings: { sandbox_mode: @sandboxMode, brief: @plan.brief ? @describe(@plan) : "", net_args: @netArgs, openai_base_url_env: @baseUrlEnv },
     env: { ...@homeEnv, ...@tmpEnv },
-    honored: { approve: true, sandbox: !@anySandboxed, brief: true, net: false, "fs.protect": !@protects, "fs.hide": !@hides }
+    honored: { approve: true, sandbox: !@anySandboxed, brief: true, net: true, "fs.protect": !@protects, "fs.hide": !@hides }
   }
 ]
 
@@ -356,7 +379,8 @@ exe @codexRequest(cfg) = [
   => { approve: @cfg.bypass ? "any" : null, sandbox: @sandbox }
 ]
 
->> The mode's flags and the -s value for @runCodex. A config.sandbox within the
+>> The mode's flags (with the settings' net_args after them), the -s value
+>> and the key route's variable for @runCodex. A config.sandbox within the
 >> mode narrows it: under the bypass flag, read-only or workspace-write swaps
 >> the flag for approval_policy="never" with that sandbox, since codex takes
 >> one or the other.
@@ -372,7 +396,14 @@ exe @codexModeFlags(mode, ownSandbox) = [
     @settings.sandbox_mode => @settings.sandbox_mode
     * => ""
   ]
-  => { modeArgs: @narrowed ? "-c approval_policy=\"never\"" : @joined, sandbox: @sandbox }
+  let @netArgs = @settings.net_args ? @settings.net_args.join(" ") : ""
+  let @own = @narrowed ? "-c approval_policy=\"never\"" : @joined
+  let @all = match [
+    @own && @netArgs => `${@own} ${@netArgs}`
+    @netArgs => @netArgs
+    * => @own
+  ]
+  => { modeArgs: @all, sandbox: @sandbox, baseVar: @settings.openai_base_url_env ?? "" }
 ]
 
 >> config.system, then the brief when the mode gives one.
@@ -444,7 +475,8 @@ llm @codex(prompt, config) using { harness: { fs: { write: [".", "~/.codex"] }, 
   let @doResume = @resume.continue && @resume.sessionId ? "1" : ""
   let @resumeId = @resume.sessionId ? @resume.sessionId : ""
   let @doFork = @doResume && @resume.fork ? "1" : ""
-  let @raw = @runCodex(@finalPrompt, @dir, @model, @flags.sandbox, @search, @flags.modeArgs, @mcp, @doResume, @resumeId, @doFork, @cfg.codexBin ?? "")
+  let @baseUrl = @flags.baseVar ? @envValue(@flags.baseVar).trim() : ""
+  let @raw = @runCodex(@finalPrompt, @dir, @model, @flags.sandbox, @search, @flags.modeArgs, @mcp, @doResume, @resumeId, @doFork, @cfg.codexBin ?? "", @baseUrl)
   let @parsed = @parseCodexJsonl(@raw)
   let @sessionId = @normalizeCodexSessionId(@parsed.sessionId ?? @resume.sessionId ?? null)
   let @value = match [
