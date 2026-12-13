@@ -1,5 +1,6 @@
->> @harness.configure maps the plan's box facts (fs.home, fs.tmp) to codex's
->> own variables (https://opgate.dev/ltv0jgej D). No codex runs.
+>> @harness.configure maps the plan's box facts (fs.home, fs.tmp, net) to
+>> codex's own variables and settings (https://opgate.dev/ltv0jgej D). No
+>> codex runs.
 >> Run: mlld test codex/tests/
 
 import { @harness } from "../index.mld"
@@ -11,7 +12,14 @@ const @boxed = @harness.configure({ fs: { home: "/h", tmp: "/h/tmp/x" }, net: { 
 const @test_home_is_codex_home = @boxed.env.CODEX_HOME == "/h"
 const @test_tmp_is_tmpdir = @boxed.env.TMPDIR == "/h/tmp/x"
 const @test_only_its_own_variables = @names(@boxed.env) == "CODEX_HOME|TMPDIR"
-const @test_net_not_honoured = @boxed.honored.net == false
+const @test_net_honoured = @boxed.honored.net == true
+const @test_proxied_turns_off_extra_traffic = @boxed.settings.net_args.join(" ") == "-c check_for_update_on_startup=false -c analytics.enabled=false -c otel.exporter=\"none\""
+const @test_no_route_no_base_url = @boxed.settings.openai_base_url_env == ""
+const @test_no_net_args_in_args = @boxed.args.length() == 0
+
+const @routed = @harness.configure({ fs: { home: null, tmp: null }, net: { proxied: true, hosts: ["api.openai.com:443"], keyRoute: true, routes: [{ secret: "other", host: "api.anthropic.com", as: "ANTHROPIC_API_KEY", baseUrl: "ANTHROPIC_BASE_URL" }, { secret: "openai", host: "api.openai.com", as: "CODEX_API_KEY", baseUrl: "OPENAI_ROUTE" }] } })
+const @test_openai_route_names_its_variable = @routed.settings.openai_base_url_env == "OPENAI_ROUTE"
 
 const @bare = @harness.configure({ fs: { home: null, tmp: null }, net: { proxied: false, hosts: [], keyRoute: false } })
 const @test_null_facts_set_nothing = @names(@bare.env) == ""
+const @test_open_network_no_net_args = @bare.settings.net_args.length() == 0
